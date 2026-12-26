@@ -1,8 +1,11 @@
 ## Interface: 16001
 ## Title: Melotech: Minimap
 ## Author: Melotech
-## Version: 0.1.0
+## Version: 0.3.9
 ## SavedVariables: MelotechMinimapDB
 ## IconTexture: Interface\AddOns\MelotechMinimap\MelotechSmall.tga
 
+View.lua
+Native.lua
+Panel.lua
 MelotechMinimap.lua

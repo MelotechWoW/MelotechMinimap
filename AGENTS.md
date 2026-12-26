@@ -1,5 +1,5 @@
 # Developing Melotech Minimap
 
-Run `lua5.1 .tools/tests.lua` from the repository root. Test changed behavior, keep the TOC version and changelog aligned and gate features on ns.IsEnabled(). Keep Options available when disabled. Leave navigation and bindings to WoW.
+Run `lua5.1 .tools/tests.lua` from the repository root. Keep the TOC version and changelog aligned. Test changed behavior and include restoration on disable, combat deferral and input non-interference. Keep Options native. Avoid hooks, global overrides and per-frame polling.
 
-Copy MelotechMinimap.toc, MelotechMinimap.lua, MelotechSmall.tga, LICENSE and BRANDING.md into Interface/AddOns/MelotechMinimap on Forever and verify their hashes. Enable at character selection. Check the icon and Options page, toggle Enabled and reload in both states. Verify gamepad A and Back, focus with bags open, combat transitions and Lua errors in game. This build has no interactive map controls, selection lists, timers or bindings to restore.
+Copy the files listed in .tools/runtime.txt to Interface/AddOns/MelotechMinimap on Forever. Check their hashes. Verify the icon, Options, disabled and enabled reloads, button menus, Edit Mode dragging, mail tooltip, coordinates, combat and restoration in game. Check gamepad A and Back with bags open and watch for taint and Lua errors. Simulations cannot verify native routing, rendering or client performance.

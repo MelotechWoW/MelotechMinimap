@@ -1,0 +1,11 @@
+MelotechMinimap.toc
+View.lua
+Native.lua
+Panel.lua
+MelotechMinimap.lua
+MelotechSmall.tga
+HeaderIcons.tga
+MinimapMail.tga
+StreamerHeader.tga
+LICENSE
+BRANDING.md
