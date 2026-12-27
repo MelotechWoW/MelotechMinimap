@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.6.5
+
+Changed For the Horde to glowing crimson smoke with shaded top and bottom edges.
+
+## 0.6.4
+
+Added a tapered black wisp along the crest of the Horde smoke.
+
+## 0.6.3
+
+Restored the red Horde backdrop and softened the shadow in the smoke.
+
+## 0.6.2
+
+Added a black accent to the red smoke in For the Horde.
+
+## 0.6.1
+
+Added Class Based to the Vibe slider. The header follows the WoW class color of each character.
+
+## 0.6.0
+
+Replaced Streamer Mode with a Vibe slider. Choose Default, For the Horde or For the Alliance. Existing profiles start on Default.
+
+## 0.5.5
+
+Fixed balance wrapping at narrow widths and larger font sizes. Preserve newer minimap anchors when refreshing or disabling the panel and detach controls from hidden panel regions.
+
+## 0.5.4
+
+Anchor nested coordinate text directly to the selected map corner and restore its original inset on disable.
+
+## 0.5.3
+
+Added a Coordinate Corner slider and aligned the native coordinate text with equal edge insets. Lower Right leaves room for the map controls.
+
 ## 0.5.2
 
 Restored full clock formatting, a pale blue clock tint, denomination colors, coin spacing and adaptive row sizing.

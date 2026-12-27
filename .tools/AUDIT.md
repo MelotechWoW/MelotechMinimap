@@ -1,3 +1,50 @@
+# 0.5.4 feature freeze audit
+
+2026-12-27 · Forever 1.60.1.71619 · Interface 16001 · working tree based on 47a5f13 (0.5.2)
+
+**Decision: hold 1.0.0.** The normal suite and standalone package passed. Additional host probes identified two defects to fix before the release candidate. No runtime edits were made in this audit.
+
+## Findings
+
+1. **Balance can overflow.** View.lua, UpdateBalance and ArrangeStats (lines 173–180 and 224–234). The stacking test budgets the measured clock width plus 80. Layout actually reserves the larger of 32% of the row or clock width plus 18, then deducts 60 more. At panel width 274 and font size 14 the fixture needs 126 units but gets 123.6. The simulated text height is 28 and the row height is 24. A sweep of all 381 integer widths and 14 font sizes found 350 of 5,334 cases where the single-line text exceeded the assigned width. This is a geometry test using synthetic font metrics, not a frequency estimate for players. Use a shared calculation of actual available width for both decisions and test the threshold on either side and after a balance change.
+2. **Restoration can discard a newer anchor.** Native.lua, Detach (lines 294–310). Changing a button's point while retaining the same relative frame, then disabling, loses the newer position. The check only compares the relative object. A position relative to an addon frame also needs a safe destination when the frame is hidden. Track the full applied anchor set and distinguish an external position on the live map from a reference to a retiring header. Review similar checks in releaseLabel and restoreCoordinates. Test unchanged, externally edited and reparented controls.
+3. **Conditional hidden-state risk.** Panel.lua, live and PLAYER_MONEY. Directly hiding the enabled root, changing the balance, then showing it without a refresh leaves the old number. Normal disable and re-enable performs a layout and passes. No standard client interaction reproducing a direct root hide has been established. Hiding a parent is different from hiding the root. Check actual UI hide/show before adding listeners.
+
+## Checks and scope
+
+- Source, installed runtime and offline ZIP matched all 11 files by SHA-256, including the four declared TGA assets, LICENSE and BRANDING.md. ZIP SHA-256 was 26F0985FCFCA919EB12E45ABE44D7D55EF80F01CF92ADE95FCCA0B3CD1C69250. This identifies only the local audit archive. Its independently extracted code passed the suite using an external test harness. No shipping test files, local paths, developer tools or instrumentation were found. No tag, upload or release.
+- Account settings, malformed and saved values, all four corners, nested and direct labels, absent coordinates, native and fallback clocks, restored text and geometry, Edit Mode, previews, animated mail, combat deferral, error recovery and negative input fixtures passed. The coordinate slider changes placement and alignment only. WoW owns coordinate text and visibility. No custom player movement, map queries, speed checks, polling, global input bindings or hooks were found.
+- Since the previous audit, balance styling uses GetMoney, localized large numbers and three native coin atlases because a single formatted string did not match the required denomination colors and spacing. The native clock remains preferred when it matches the full game time. Otherwise a one-minute timer updates the styled clock. Preview timers are limited to six seconds. Deferred money updates combine bursts. Edit Mode callbacks retain mode state across disable. The two menu callbacks unregister on disable. Layout changes made in combat wait for combat exit.
+- Standard tests passed on the candidate and extracted build. Extra checks used temporary in-memory copies of the test harness. A 100-cycle toggle run completed without assertion or input-guard failure. Additional measurements follow below. The historical 0.5.0 record describes its own implementation only.
+
+## Performance
+
+Five Lua 5.1 runs each on 0.5.2 from Git and 0.5.4 from the working tree with MM_BENCH=1. Median total CPU milliseconds per batch using os.clock and approximate allocation deltas with GC paused. Includes instrumentation and mock dispatch. No correction for overhead. Sub-millisecond readings are below useful resolution.
+
+| Workload | Batch | 0.5.2 ms | 0.5.4 ms | KiB both | Attach calls both | Balance writes both |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Empty queue | 1000 | <1 | <1 | 31.3 | 0 | 0 |
+| Movement pairs | 1000 | 3 | 3 | 0 | 0 | 0 |
+| Money changes | 1000 | 5 | 5 | 384.1 | 0 | 1000 |
+| Ten money and zone pairs per flush | 100 | 3 | 4 | 38.1 | 0 | 100 |
+| Combat transitions | 500 | 2 | 2 | 15.6 | 0 | 0 |
+| Disabled updates | 1000 | 2 | 2 | 31.3 | 0 | 0 |
+
+The burst ranges overlap (3–4 ms versus 4 ms). No extra writes, attachments or measured allocation growth explain the one-tick median difference. Measurements cover the mock workload only.
+
+## Still open
+
+Compare unmodified and enabled WoW on the same client and hardware. Check coordinate padding in all corners and native restoration, long balances, clock rollover and clicks, real mail, tracking, Edit Mode, gamepad navigation and Back, competing addons, boss transitions and protected-action errors. Physical input, live CPU, frame time, allocations, missed actions, median and p95 latency are unmeasured. No live profiler was installed. Clean extraction is not a client clean-install test. CI, release notes, final archive validation, any enrolled packaging configuration and release approval remain separate.
+
+## Additional host probe output
+
+- After 100 cycles with previews and queued money, extra mock objects 0 active event count delta 0
+- External zoom anchor relative to the live minimap survived disable false
+- Single-row width overruns 350 of which taller than row 303
+- Minimap lifecycle, geometry, readouts, Edit Mode, combat, recovery and input checks passed
+
+---
+
 # Melotech Minimap UI audit
 
 2026-12-26 · Forever 1.60.1.71619 · local development tree based on 8c11947

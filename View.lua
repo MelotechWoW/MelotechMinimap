@@ -76,9 +76,7 @@ function ns.Build(db, category)
     root:SetBackdrop({edgeFile = [[Interface\Tooltips\UI-Tooltip-Border]], edgeSize = 9})
     local v = {root=root, db=db, header=section(root), stats=section(root)}
     anchor(v)
-    v.banner = v.header:CreateTexture(nil, "BACKGROUND", nil, 1)
-    v.banner:SetAllPoints(v.header)
-    v.banner:SetTexture(art .. "StreamerHeader.tga")
+    v.banners = {}
     v.title = text(v.header, "GameFontNormal")
     v.title:SetJustifyH("LEFT")
     v.title:SetMaxLines(1)
@@ -169,20 +167,102 @@ function ns.Balance(v)
         BreakUpLargeNumbers(math.floor(n/10000)), size,size, math.floor(n/100)%100, size,size, n%100, size,size)
 end
 
--- Money changes need a layout pass only when the row geometry actually changes.
+-- Use the actual clock column and both mail gutters for the fit test.
+local function balanceColumns(v)
+    local w = v.db.width-4
+    local cw = math.max(w*.32,v.clock:GetUnboundedStringWidth()+18)
+    local available = w-cw-60
+    local stacked = v.money:GetUnboundedStringWidth() > available
+    return stacked, cw, stacked and w-64 or available
+end
+
+local function balanceHeight(money, row, stacked)
+    if not stacked then return row,row end
+    local mh = math.max(row, math.ceil(money:GetStringHeight())+12)
+    return row+mh-1,mh
+end
+
 function ns.UpdateBalance(v)
     ns.Balance(v)
-    local w = v.db.width-4
-    local row = math.max(24,v.db.size+8)
-    local width = v.clock:GetUnboundedStringWidth()
-    local stacked = width+v.money:GetUnboundedStringWidth()+80 > w
-    local mh = math.max(row,math.ceil(v.money:GetStringHeight())+12)
-    return stacked ~= v.stacked or (stacked and row+mh-1 or row) ~= v.infoHeight
+    local stacked, cw = balanceColumns(v)
+    if stacked ~= v.stacked or (not stacked and cw ~= v.clockWidth) then return true end
+    return balanceHeight(v.money, math.max(24,v.db.size+8), stacked) ~= v.infoHeight
 end
 
 local function point(obj, ...)
     obj:ClearAllPoints()
     obj:SetPoint(...)
+end
+
+-- Place both faction accents at the smoke crest.
+local stops = {0,.57,.69,.79,1}
+local palettes = {
+    [2] = {CreateColor(.68,.035,.03), CreateColor(1,.08,.04), CreateColor(1,.055,.035),
+           CreateColor(.96,.065,.04), CreateColor(.68,.035,.03)},
+    [3] = {CreateColor(.08,.23,.94), CreateColor(.14,.47,1), CreateColor(1,.8,.18),
+           CreateColor(.15,.44,1), CreateColor(.08,.23,.94)},
+}
+
+-- Cache only for this character's UI session. The account saves the slider position.
+local function classPalette()
+    local _, token = UnitClass("player")
+    if not token then return end
+    local color = C_ClassColor and C_ClassColor.GetClassColor and C_ClassColor.GetClassColor(token)
+        or RAID_CLASS_COLORS and RAID_CLASS_COLORS[token]
+    if not color then return end
+    local r,g,b = color.r,color.g,color.b
+    local edge = CreateColor(r*.65,g*.65,b*.65)
+    local smoke = CreateColor(r,g,b)
+    local dust = CreateColor(.18+r*.82,.18+g*.82,.18+b*.82)
+    return {edge,smoke,dust,smoke,edge}
+end
+
+local function applyVibe(v,w,row,alpha)
+    if v.db.vibe == 4 and not palettes[4] then palettes[4] = classPalette() end
+    local palette = palettes[v.db.vibe]
+    -- Shade the edges above the smoke but below the header controls.
+    if v.db.vibe == 2 then
+        if not v.emberShade then
+            v.emberShade = v.header:CreateTexture(nil,"BACKGROUND",nil,2)
+            v.emberShade:SetTexture(art .. "HordeWisp.tga")
+            v.emberShade:SetBlendMode("BLEND")
+            v.emberShade:SetAllPoints(v.header)
+        end
+        v.emberShade:SetAlpha(alpha)
+        v.emberShade:Show()
+    elseif v.emberShade then
+        v.emberShade:Hide()
+    end
+    if not palette then
+        for _, strip in ipairs(v.banners) do strip:Hide() end
+        v.header:SetBackdropColor(.16,.125,.065,alpha)
+        v.title:SetTextColor(.90,.75,.46)
+        return
+    end
+    if v.db.vibe == 4 then
+        local color = palette[2]
+        v.header:SetBackdropColor(color.r*.16,color.g*.16,color.b*.16,alpha)
+    elseif v.db.vibe == 2 then v.header:SetBackdropColor(.30,.008,.012,alpha)
+    else v.header:SetBackdropColor(.012,.06,.21,alpha) end
+    v.title:SetTextColor(.96,.92,.82)
+    for i=1,#stops-1 do
+        local left, right = stops[i], stops[i+1]
+        local strip = v.banners[i]
+        if not strip then
+            strip = v.header:CreateTexture(nil,"BACKGROUND",nil,1)
+            strip:SetTexture(art .. "StreamerHeader.tga")
+            strip:SetDesaturated(true)
+            strip:SetBlendMode("ADD")
+            strip:SetTexCoord(left,right,0,1)
+            v.banners[i] = strip
+        end
+        strip:ClearAllPoints()
+        strip:SetPoint("TOPLEFT",v.header,"TOPLEFT",w*left,0)
+        strip:SetSize(w*(right-left),row)
+        strip:SetGradient("HORIZONTAL",palette[i],palette[i+1])
+        strip:SetAlpha(alpha)
+        strip:Show()
+    end
 end
 
 function ns.Layout(v, editing)
@@ -194,15 +274,7 @@ function ns.Layout(v, editing)
     else root:SetBackdropBorderColor(.55,.48,.36,1) end
     v.mover:SetFrameLevel(root:GetFrameLevel()+30)
     v.mover:SetShown(editing)
-    v.banner:SetShown(d.streamer)
-    v.banner:SetAlpha(alpha)
-    if d.streamer then
-        header:SetBackdropColor(.065,.035,.10,alpha)
-        v.title:SetTextColor(.96,.92,.82)
-    else
-        header:SetBackdropColor(.16,.125,.065,alpha)
-        v.title:SetTextColor(.90,.75,.46)
-    end
+    applyVibe(v,w,row,alpha)
     stats:SetBackdropColor(.04,.035,.025,alpha)
     v.clock:SetTextColor(d.red/100,d.green/100,d.blue/100)
     for _, label in ipairs({v.title,v.clock,v.money}) do label:SetFont(v.font,size,v.flags) end
@@ -225,13 +297,10 @@ function ns.ArrangeStats(v)
     local d, root, header, stats = v.db, v.root, v.header, v.stats
     local w, row = d.width-4, math.max(24,d.size+8)
     local clock, money = v.clock, v.money
-    local width = clock:GetUnboundedStringWidth()
-    local cw = math.max(w*.32,width+18)
-    local stacked = width+money:GetUnboundedStringWidth()+80 > w
+    local stacked, cw, width = balanceColumns(v)
     v.clockWidth = stacked and w or cw
-    money:SetWidth(w-(stacked and 64 or cw+60))
-    local mh = math.max(row, math.ceil(money:GetStringHeight())+12)
-    local info = stacked and row+mh-1 or row
+    money:SetWidth(width)
+    local info, mh = balanceHeight(money,row,stacked)
     v.stacked, v.infoHeight = stacked,info
     if stacked then
         point(clock,"CENTER",stats,"TOP",0,-row/2)

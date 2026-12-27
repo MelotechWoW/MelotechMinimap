@@ -6,7 +6,7 @@ function ns.IsEnabled()
     return db and db.enabled
 end
 
-local function control(category, key, label, default, low, high)
+local function control(category, key, label, default, low, high, formatter)
     local kind = low and Settings.VarType.Number or Settings.VarType.Boolean
     local function valid(value)
         return type(value) == type(default) and
@@ -23,7 +23,7 @@ local function control(category, key, label, default, low, high)
         kind, label, default, get, set)
     if low then
         local options = Settings.CreateSliderOptions(low, high, 1)
-        options:SetLabelFormatter(MinimalSliderWithSteppersMixin.Label.Right, tostring)
+        options:SetLabelFormatter(MinimalSliderWithSteppersMixin.Label.Right, formatter or tostring)
         Settings.CreateSlider(category, setting, options)
     else
         Settings.CreateCheckbox(category, setting)
@@ -80,12 +80,16 @@ loader:SetScript("OnEvent", function(self, _, loaded)
     control(category, "enabled", "Enabled", true)
     control(category, "width", "Panel Width", 280, 220, 600)
     control(category, "size", "Font Size", 12, 9, 22)
+    control(category, "coordinateCorner", "Coordinate Corner", 2, 1, #ns.corners, function(value)
+        return ns.corners[value] and ns.corners[value].label or ""
+    end)
     control(category, "transparency", "Background Transparency (%)", 8, 0, 100)
     clockColor(category, layout)
 
 
     control(category, "mailAnimation", "Mail Animation", true)
-    control(category, "streamer", "Streamer Mode", false)
+    local vibes = {"Default","For the Horde","For the Alliance","Class Based"}
+    control(category, "vibe", "Vibe", 1, 1, #vibes, function(value) return vibes[value] or "" end)
     layout = layout or SettingsPanel:GetLayout(category)
     local function preview(label, key, value)
         layout:AddInitializer(CreateSettingsButtonInitializer("", label, function()

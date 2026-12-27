@@ -7,5 +7,6 @@ MelotechSmall.tga
 HeaderIcons.tga
 MinimapMail.tga
 StreamerHeader.tga
+HordeWisp.tga
 LICENSE
 BRANDING.md

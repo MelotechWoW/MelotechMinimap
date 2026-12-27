@@ -15,7 +15,7 @@ local function simulate(saved, expected, location)
         methods[method]=noop
     end
     local function frame(_,_,parent)
-        local f = {parent=parent or false, width=150,height=150,scale=1,alpha=1,level=2,strata="LOW",
+        local f = {horizontal="CENTER",vertical="MIDDLE",parent=parent or false, width=150,height=150,scale=1,alpha=1,level=2,strata="LOW",
             points={}, events={}, scripts={}, visible=true, mouse=true, value="", size=12}
         frames[#frames+1]=f
         return setmetatable(f,{__index=function(_,key) return methods[key] or reject(f,key) end})
@@ -38,7 +38,19 @@ local function simulate(saved, expected, location)
         return group
     end
     local tiles={}
+    function methods:SetDesaturated(value) self.desaturated=value end
+    function methods:SetAllPoints(target) self.allPoints=target or self.parent end
+    function methods:SetBlendMode(mode) self.blend=mode end
+    function methods:SetGradient(direction,first,last)
+        assert(direction=="HORIZONTAL")
+        self.first,self.last=first,last
+    end
     function methods:SetTexCoord(left,right,top,bottom)
+        if rawget(self,"desaturated") then
+            assert(top==0 and bottom==1)
+            self.left,self.right=left,right
+            return
+        end
         if top==0 and bottom==1 then
             assert(right-left==.5)
             return
@@ -76,7 +88,10 @@ local function simulate(saved, expected, location)
     function methods:GetFont() return "font",self.size,"" end
     function methods:GetTextColor() return 1,1,1,1 end
     function methods:GetMaxLines() return 1 end
-    function methods:GetJustifyH() return "CENTER" end
+    function methods:GetJustifyH() return self.horizontal end
+    function methods:SetJustifyH(value) self.horizontal=value end
+    function methods:GetJustifyV() return self.vertical end
+    function methods:SetJustifyV(value) self.vertical=value end
     function methods:SetFont(_,size) self.size=size end
     function methods:GetText() return self.value end
     function methods:SetText(s) self.value=s end
@@ -114,7 +129,14 @@ local function simulate(saved, expected, location)
     c.InstanceDifficulty,c.Selection,c.GamepadHudBackground=frame(),frame(),frame()
     local label=frame(nil,nil,c)
     label:SetPoint("TOP",c,"TOP",3,4)
-    label:SetText("Native")
+    local visibleText=label
+    if location=="container" then
+        label.SetJustifyH=false
+        visibleText=frame(nil,nil,label)
+        visibleText:SetPoint("LEFT",label,"LEFT",40,0)
+        label.GetRegions=function() return visibleText end
+    end
+    visibleText:SetText("Native")
     c.MinimapContainer={PlayerCoords=location=="container" and label or false}
     map.PlayerCoords=location=="map" and label or false
     map.ZoomIn,map.ZoomOut=frame(),frame()
@@ -174,6 +196,12 @@ local function simulate(saved, expected, location)
     env.InCombatLockdown=function() return combat end
     env.EventRegistry={RegisterCallback=function(_,key,fn) assert(not callbacks[key]) callbacks[key]=fn end,
         UnregisterCallback=function(_,key) callbacks[key]=nil end}
+    env.CreateColor=function(r,g,b) return {r=r,g=g,b=b} end
+    local token = native and "ROGUE" or "MAGE"
+    local tint = native and env.CreateColor(1,.96,.41) or env.CreateColor(.25,.78,.92)
+    env.UnitClass=function(unit) assert(unit=="player") return "Localized",token end
+    env.C_ClassColor=native and {GetClassColor=function(key) assert(key==token) return tint end} or false
+    env.RAID_CLASS_COLORS=location and {[token]=tint} or {}
     env.CreateFrame=frame
     env.C_AddOns={GetAddOnMetadata=function(n,k) assert(n==name and k=="Version") return "test" end}
     env.MinimalSliderWithSteppersMixin={Label={Right=1}}
@@ -195,8 +223,8 @@ local function simulate(saved, expected, location)
             settings[label]={get=get,set=set}
             return settings[label]
         end,
-        CreateSliderOptions=function() return {SetLabelFormatter=noop} end,
-        CreateCheckbox=noop,CreateSlider=noop,RegisterAddOnCategory=noop,
+        CreateSliderOptions=function() return {SetLabelFormatter=function(self,_,fn) self.format=fn end} end,
+        CreateCheckbox=noop,CreateSlider=function(_,setting,options) setting.format=options.format end,RegisterAddOnCategory=noop,
         OpenToCategory=function(id) assert(id==42) opened=true end,
     }
     env.MelotechMinimapDB=saved
@@ -215,6 +243,9 @@ local function simulate(saved, expected, location)
     local animation=settings["Mail Animation"]
     assert(animation.get()==expectedAnimation)
     animation.set(true)
+    local corner=settings["Coordinate Corner"]
+    assert(corner.get()==(location=="map" and 3 or 2))
+    corner.set(2)
     local enable=settings.Enabled
     assert(enable.get()==expected and ns.version=="test")
     if not expected then assert(not v) enable.set(true) end
@@ -222,10 +253,28 @@ local function simulate(saved, expected, location)
     assert(map.width*map.scale==v.box.width and v.header.width==v.box.width)
     assert(v.root.height==v.header.height+v.stats.height+v.box.height+4)
     if location then
-        assert(label.parent==v.footer and label.points[1][1]=="TOPRIGHT" and label.points[1][3]=="TOPRIGHT" and label.points[1][4]==-8 and label.points[1][5]==-8 and label.value=="Native")
+        assert(label.parent==v.footer and label.points[1][1]=="TOPRIGHT" and label.points[1][3]=="TOPRIGHT" and label.points[1][4]==-8 and label.points[1][5]==-8 and visibleText.value=="Native")
     else
         assert(label.parent==c)
     end
+    local names={"Upper Left","Upper Right","Lower Left","Lower Right"}
+    for index,anchor in ipairs({"TOPLEFT","TOPRIGHT","BOTTOMLEFT","BOTTOMRIGHT"}) do
+        assert(corner.format(index)==names[index])
+        corner.set(index)
+        assert(corner.get()==index and v.db.coordinateCorner==index)
+        if location then
+            local p=visibleText.points[1]
+            assert(#visibleText.points==1)
+            assert(p[1]==anchor and p[3]==anchor and p[2]==v.footer)
+            assert(p[4]==(index%2==0 and -8 or 8) and p[5]==(index<=2 and -8 or 8))
+            assert(visibleText.vertical..visibleText.horizontal==anchor and visibleText.value=="Native")
+        end
+        assert(map.ZoomOut.points[1][5]==(location and index==4 and 36 or 12))
+    end
+    corner.set(5)
+    corner.set(1.5)
+    assert(corner.get()==4)
+    corner.set(2)
     assert(tiles[env.GameTimeFrame].left==.5/64 and tiles[c.Tracking.Button].left==32.5/64)
     assert(tiles[env.GameTimeFrame].texture.width==13 and tiles[c.Tracking.Button].texture.width==13)
     assert(env.GameTimeFrame.width==20 and c.Tracking.Button.width==20)
@@ -331,13 +380,123 @@ local function simulate(saved, expected, location)
     assert(count==0)
     assert(v.money.value:find("e5a16c7|r") or os.getenv("MM_BENCH")=="1")
     ns.Attach=attach
+    if native then
+        local function checkBalance()
+            local width,size=settings["Panel Width"],settings["Font Size"]
+            width.set(274)
+            size.set(14)
+            assert(v.stacked,"balance should stack at 274 x 14")
+            for font=9,22 do
+                size.set(font)
+                for pixels=220,600 do
+                    width.set(pixels)
+                    local full = pixels-4
+                    local clock = math.max(full*.32,v.clock:GetUnboundedStringWidth()+18)
+                    local fits = v.money:GetUnboundedStringWidth() <= full-clock-60
+                    assert(v.stacked==(not fits))
+                    assert(v.money:GetStringHeight() <= v.infoHeight-(v.stacked and v.header.height-1 or 0))
+                end
+            end
+            width.set(280)
+            size.set(12)
+            local measure=v.money.GetUnboundedStringWidth
+            local limit=v.money:GetWidth()
+            local length=limit
+            v.money.GetUnboundedStringWidth=function() return length end
+            assert(not ns.UpdateBalance(v) and not v.stacked)
+            length=limit+1
+            assert(ns.UpdateBalance(v))
+            ns.ArrangeStats(v)
+            assert(v.stacked and not ns.UpdateBalance(v))
+            length=limit
+            assert(ns.UpdateBalance(v))
+            ns.ArrangeStats(v)
+            assert(not v.stacked)
+            v.money.GetUnboundedStringWidth=measure
+            ns.RefreshPanel()
+        end
+
+        local function checkOwnership()
+            local zoom,other=map.ZoomIn,map.ZoomOut
+            local a,b,d,x,y=zoom:GetPoint(1)
+            zoom:ClearAllPoints()
+            zoom:SetPoint(a,b,d,x+7,y)
+            other:SetPoint("LEFT",map,"LEFT",18,0)
+            enable.set(false)
+            assert(zoom:GetNumPoints()==1 and zoom.points[1][4]==x+7,"lost newer zoom offset")
+            assert(other:GetNumPoints()==2 and other.points[2][4]==18)
+            zoom:ClearAllPoints()
+            zoom:SetPoint("BOTTOM",map,"BOTTOM",1,2)
+            other:ClearAllPoints()
+            env.GameTimeFrame:SetPoint("TOP",c,"TOP",6,3)
+            enable.set(true)
+            zoom:ClearAllPoints()
+            zoom:SetPoint("RIGHT",map,"RIGHT",15,12)
+            ns.RefreshPanel()
+            assert(zoom.points[1][1]=="RIGHT" and zoom.points[1][4]==15)
+            local calendar=env.GameTimeFrame
+            calendar:ClearAllPoints()
+            calendar:SetPoint("LEFT",v.header,"LEFT",99,0)
+            local nested=visibleText
+            nested:ClearAllPoints()
+            nested:SetPoint("LEFT",v.footer,"LEFT",50,0)
+            enable.set(false)
+            assert(calendar.points[1][2]==c and calendar.points[1][4]==6)
+            assert(nested.points[1][2]==label and nested.points[1][4]==40)
+            assert(zoom.points[1][2]==map and zoom.points[1][4]==15)
+            enable.set(true)
+            enable.set(false)
+            assert(zoom.points[1][1]=="RIGHT" and zoom.points[1][4]==15)
+            enable.set(true)
+        end
+        checkBalance()
+        checkOwnership()
+    end
     settings["Panel Width"].set(220)
     settings["Font Size"].set(22)
     assert(v.title.points[1][4]==4 and c.ZoneTextButton.points[1][4]==2)
     assert(v.stats.height>v.header.height and v.box.width==216)
-    settings["Streamer Mode"].set(true)
-    assert(v.banner.visible)
+    local vibe=settings.Vibe
+    assert(vibe.get()==(location=="map" and 4 or 1))
+    local function checkClass()
+        local smoke=v.banners[2].first
+        assert(v.banners[2].visible and smoke.r==tint.r and smoke.g==tint.g and smoke.b==tint.b)
+    end
+    if location=="map" then checkClass() end
+    assert(vibe.format(1)=="Default" and vibe.format(2)=="For the Horde" and vibe.format(3)=="For the Alliance")
+    vibe.set(2)
+    assert(#v.banners==4 and v.banners[1].first.r>v.banners[1].first.b)
+    local crest=v.banners[2].last
+    assert(crest==v.banners[3].first and crest.r==1 and crest.g<.06 and crest.b<.04)
+    assert(v.banners[2].first.r>.9 and v.banners[3].last.r>.9)
+    for _,strip in ipairs(v.banners) do assert(strip.blend=="ADD") end
+    assert(v.emberShade.visible and v.emberShade.blend=="BLEND" and v.emberShade.alpha==v.banners[2].alpha)
+    assert(v.emberShade.allPoints==v.header)
+    vibe.set(3)
+    assert(not v.emberShade.visible)
+    for _,strip in ipairs(v.banners) do assert(strip.blend=="ADD") end
+    local edge=0
+    for i,strip in ipairs(v.banners) do
+        assert(strip.visible and strip.left==edge and strip.height==v.header.height)
+        assert(strip.width==216*(strip.right-strip.left) and strip.alpha==1-v.db.transparency/100)
+        if i>1 then assert(strip.first==v.banners[i-1].last) end
+        edge=strip.right
+    end
+    local gold=v.banners[2].last
+    assert(edge==1 and gold.r>gold.g and gold.g>gold.b and v.banners[1].first.b>.9)
+    vibe.set(5)
+    assert(vibe.get()==3)
+    vibe.set(1)
+    for _,strip in ipairs(v.banners) do assert(not strip.visible) end
+    vibe.set(3)
     settings["Panel Width"].set(280)
+    assert(v.banners[1].visible and v.banners[1].width==276*v.banners[1].right)
+    assert(vibe.format(4)=="Class Based")
+    vibe.set(4)
+    if location then checkClass()
+    else
+        for _,strip in ipairs(v.banners) do assert(not strip.visible) end
+    end
     settings["Font Size"].set(12)
     settings["Preview Night"].click()
     local night=previewTimer
@@ -378,13 +537,13 @@ local function simulate(saved, expected, location)
     assert(not v.mail.visible and not env.GameTooltip.visible and not v.mailPulse:IsPlaying())
     -- No movement, speed or map APIs exist in this simulation.
     label:Hide()
-    label:SetText("Updated by client")
+    visibleText:SetText("Updated by client")
     combat=true
     fire("PLAYER_REGEN_DISABLED")
     fire("PLAYER_STARTED_MOVING")
     combat=false
     fire("PLAYER_REGEN_ENABLED")
-    assert(v.root.visible and not label.visible and label.value=="Updated by client")
+    assert(v.root.visible and not label.visible and visibleText.value=="Updated by client")
     callbacks["EditMode.Enter"]()
     flush()
     assert(v.mover.visible and not c.Selection.mouse)
@@ -416,6 +575,11 @@ local function simulate(saved, expected, location)
     if native then
         assert(env.TimeManagerClockTicker.parent==env.TimeManagerClockButton)
         assert(env.MinimapZoneText.parent==c.ZoneTextButton and env.MinimapZoneText.points[1][1]=="CENTER")
+    end
+    assert(visibleText.horizontal=="CENTER" and visibleText.vertical=="MIDDLE")
+    if visibleText~=label then
+        local p=visibleText.points[1]
+        assert(visibleText.parent==label and p[1]=="LEFT" and p[2]==label and p[4]==40)
     end
     assert(label.parent==c and label.points[1][1]=="TOP" and label.points[1][5]==4)
     assert(not v.root.visible and map.parent==c and map.mask=="round" and #map.points==2)
@@ -466,8 +630,9 @@ local function simulate(saved, expected, location)
     return env.MelotechMinimapDB
 end
 local db=simulate(nil,true,"container")
+db.coordinateCorner=3
 db.mailAnimation=false
 simulate(db,false,"map")
-local migrated=simulate({enabled=true,width=0,red=98/2.55,green=181/2.55,blue=212/2.55},true)
+local migrated=simulate({streamer=true,enabled=true,width=0,coordinateCorner=99,red=98/2.55,green=181/2.55,blue=212/2.55},true)
 assert(migrated.red==147/255*100 and migrated.blue==206/255*100)
 print("Minimap lifecycle, geometry, readouts, Edit Mode, combat, recovery and input checks passed")

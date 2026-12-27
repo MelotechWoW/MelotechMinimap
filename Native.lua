@@ -25,9 +25,39 @@ local function remember(f)
     return state
 end
 
+-- A layout writes exactly one anchor. Save the client-normalized values so a
+-- later offset, edge or additional anchor on the same map counts as a change.
+local function matchesPlacement(f,s)
+    if not s.point or f:GetNumPoints() ~= 1 then return false end
+    local point,relative,edge,x,y = f:GetPoint(1)
+    return point==s.point and relative==s.relative and edge==s.edge and x==s.x and y==s.y
+end
+
+-- Keep independent anchors, but never strand a control on a hidden panel.
+local function restorePoints(f, original, retiring)
+    local retained
+    if retiring then
+        retained = {}
+        for i=1,f:GetNumPoints() do
+            local point,relative,edge,x,y = f:GetPoint(i)
+            if relative ~= retiring then
+                retained[#retained+1] = {point,relative,edge,x,y}
+            end
+        end
+        if #retained>0 then
+            if #retained==f:GetNumPoints() then return end
+            original = retained
+        end
+    end
+    f:ClearAllPoints()
+    for _,p in ipairs(original) do f:SetPoint(unpack(p,1,5)) end
+end
+
 local function place(f, parent, scale, level, point, relative, x, y, width, height)
     if not f then return end
     local s = remember(f)
+    if s.owner and f:GetParent() ~= s.owner then return end
+    if s.owner == Minimap and not matchesPlacement(f,s) then return end
     s.owner = parent
     f:ClearAllPoints()
     f:SetParent(parent)
@@ -41,6 +71,7 @@ local function place(f, parent, scale, level, point, relative, x, y, width, heig
     f:SetFrameLevel(parent:GetFrameLevel()+level)
     s.appliedScale,s.appliedStrata,s.appliedLevel = f:GetScale(),f:GetFrameStrata(),f:GetFrameLevel()
     f:SetPoint(point,parent,relative,x/scale,y/scale)
+    s.point,s.relative,s.edge,s.x,s.y = f:GetPoint(1)
 end
 
 -- Half-texel insets keep neighboring tiles out of the filtered edges.
@@ -69,6 +100,12 @@ function ns.UpdateDaylight(v, day)
     glyph(v.header,dial,day and 0 or 32,32,14)
 end
 -- WoW owns coordinate text, visibility and updates. Only move its display.
+ns.corners = {
+    {label="Upper Left",    point="TOPLEFT",     h="LEFT",  v="TOP",    x= 8, y=-8},
+    {label="Upper Right",   point="TOPRIGHT",    h="RIGHT", v="TOP",    x=-8, y=-8},
+    {label="Lower Left",    point="BOTTOMLEFT",  h="LEFT",  v="BOTTOM", x= 8, y= 8},
+    {label="Lower Right",   point="BOTTOMRIGHT", h="RIGHT", v="BOTTOM", x=-8, y= 8},
+}
 local coordinateState
 local function restoreCoordinates()
     local state = coordinateState
@@ -76,31 +113,52 @@ local function restoreCoordinates()
     coordinateState = nil
     local label = state.label
     if label:GetParent() ~= state.owner then return end
-    local relative = label:GetNumPoints() > 0 and select(2,label:GetPoint(1))
-    if relative == state.footer then
-        label:ClearAllPoints()
-        if state.owner ~= state.parent then label:SetParent(state.parent) end
-        for _,point in ipairs(state.points) do label:SetPoint(unpack(point,1,5)) end
-    elseif state.owner ~= state.parent then
-        label:SetParent(state.parent)
+    local text = state.text
+    if state.textPoints and text:GetParent()==label then
+        restorePoints(text,state.textPoints,state.footer)
     end
+    if state.h and text:GetJustifyH()==state.appliedH then text:SetJustifyH(state.h) end
+    if state.v and text:GetJustifyV()==state.appliedV then text:SetJustifyV(state.v) end
+    if state.owner ~= state.parent then label:SetParent(state.parent) end
+    restorePoints(label,state.points,state.footer)
 end
 
-local function placeCoordinates(label, footer)
+local function placeCoordinates(label, footer, corner)
     if coordinateState and coordinateState.label ~= label then restoreCoordinates() end
     if not label then return end
     if not coordinateState then
         local points = {}
         for i=1,label:GetNumPoints() do points[i]={label:GetPoint(i)} end
         local parent = label:GetParent()
-        coordinateState = {label=label, parent=parent, points=points, footer=footer,
+        local text = label
+        if not label.SetJustifyH and label.GetRegions then
+            for _,region in ipairs({label:GetRegions()}) do
+                if region.SetJustifyH then text=region break end
+            end
+        end
+        local textPoints
+        if text ~= label then
+            textPoints = {}
+            for i=1,text:GetNumPoints() do textPoints[i]={text:GetPoint(i)} end
+        end
+        coordinateState = {label=label, parent=parent, points=points, footer=footer, textPoints=textPoints,
+            text=text, h=text.GetJustifyH and text:GetJustifyH(), v=text.GetJustifyV and text:GetJustifyV(),
             owner=label.SetParent and footer or parent}
     elseif label:GetParent() ~= coordinateState.owner then
         return
     end
     label:ClearAllPoints()
     if label.SetParent and label:GetParent() ~= footer then label:SetParent(footer) end
-    label:SetPoint("TOPRIGHT",footer,"TOPRIGHT",-8,-8)
+    local state = coordinateState
+    if state.h then state.text:SetJustifyH(corner.h) state.appliedH=corner.h end
+    if state.v then state.text:SetJustifyV(corner.v) state.appliedV=corner.v end
+    label:SetPoint(corner.point,footer,corner.point,corner.x,corner.y)
+    -- A nested FontString can have a separate inset inside the stock frame.
+    -- Anchor the visible text to the same edge without changing its owner.
+    if state.textPoints then
+        state.text:ClearAllPoints()
+        state.text:SetPoint(corner.point,footer,corner.point,corner.x,corner.y)
+    end
 end
 
 -- Keep the original FontStrings so Blizzard continues to supply localized text.
@@ -111,12 +169,8 @@ local function releaseLabel(key)
     labels[key] = nil
     local f = s.label
     if f:GetParent() ~= s.owner then return end
-    local anchor = f:GetNumPoints() > 0 and select(2,f:GetPoint(1))
     f:SetParent(s.parent)
-    if not anchor or anchor == s.owner then
-        f:ClearAllPoints()
-        for _,p in ipairs(s.points) do f:SetPoint(unpack(p,1,5)) end
-    end
+    restorePoints(f,s.points,s.owner)
     f:SetFont(unpack(s.font))
     f:SetTextColor(unpack(s.color))
     f:SetJustifyH(s.align)
@@ -223,10 +277,13 @@ function ns.Attach(v, editing)
     fade(MinimapCompassTextureUnderlay)
     fade(MinimapNorthTag)
     fade(c.GamepadHudBackground)
-    placeCoordinates((c.MinimapContainer and c.MinimapContainer.PlayerCoords) or map.PlayerCoords, v.footer)
-    place(map.ZoomIn or MinimapZoomIn,map,1/scale,15,"CENTER","BOTTOMRIGHT",-12/scale,34/scale)
-    place(map.ZoomOut or MinimapZoomOut,map,1/scale,15,"CENTER","BOTTOMRIGHT",-12/scale,12/scale)
-    place(c.InstanceDifficulty,map,1/scale,12,"BOTTOMRIGHT","BOTTOMRIGHT",-4/scale,4/scale)
+    local coords = (c.MinimapContainer and c.MinimapContainer.PlayerCoords) or map.PlayerCoords
+    local corner = ns.corners[v.db.coordinateCorner]
+    placeCoordinates(coords, v.footer, corner)
+    local lift = coords and corner.point=="BOTTOMRIGHT" and 24 or 0
+    place(map.ZoomIn or MinimapZoomIn,map,1/scale,15,"CENTER","BOTTOMRIGHT",-12/scale,(34+lift)/scale)
+    place(map.ZoomOut or MinimapZoomOut,map,1/scale,15,"CENTER","BOTTOMRIGHT",-12/scale,(12+lift)/scale)
+    place(c.InstanceDifficulty,map,1/scale,12,"BOTTOMRIGHT","BOTTOMRIGHT",-4/scale,(4+lift)/scale)
 end
 
 function ns.Detach()
@@ -253,15 +310,15 @@ function ns.Detach()
         local resize = owned and s.sized and math.abs(f:GetWidth()-s.appliedWidth)<.01
             and math.abs(f:GetHeight()-s.appliedHeight)<.01
         if s.owner and owned then
-            local relative = f:GetNumPoints() > 0 and select(2,f:GetPoint(1))
+            local restore = s.owner ~= Minimap or not s.point or matchesPlacement(f,s)
             local scale,strata,level = f:GetScale(),f:GetFrameStrata(),f:GetFrameLevel()
             f:SetParent(s.parent)
             if scale == s.appliedScale then f:SetScale(s.scale) end
             f:SetFrameStrata(strata == s.appliedStrata and s.strata or strata)
             f:SetFrameLevel(level == s.appliedLevel and s.level or level)
-            if not relative or relative == s.owner then
-                f:ClearAllPoints()
-                for _,p in ipairs(s.points) do f:SetPoint(unpack(p,1,5)) end
+            if restore then
+                local retiring = s.owner ~= Minimap and s.owner or nil
+                restorePoints(f,s.points,retiring)
             end
         end
         if resize then f:SetSize(s.width,s.height) end
