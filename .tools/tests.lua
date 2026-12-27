@@ -86,7 +86,11 @@ local function simulate(saved, expected, location)
     function methods:UnregisterEvent(key) self.events[key]=nil end
     function methods:UnregisterAllEvents() self.events={} end
     function methods:GetFont() return "font",self.size,"" end
-    function methods:GetTextColor() return 1,1,1,1 end
+    function methods:SetTextColor(r,g,b,a) self.tint={r,g,b,a or 1} end
+    function methods:GetTextColor()
+        if rawget(self,"tint") then return unpack(self.tint) end
+        return 1,1,1,1
+    end
     function methods:GetMaxLines() return 1 end
     function methods:GetJustifyH() return self.horizontal end
     function methods:SetJustifyH(value) self.horizontal=value end
@@ -366,7 +370,40 @@ local function simulate(saved, expected, location)
     end
     local count,attach=0,ns.Attach
     ns.Attach=function(...) count=count+1 return attach(...) end
-    for _,owner in ipairs({"Bags","Options","Other"}) do
+    local bags,options,other=frame(),frame(),frame()
+    local windows={bags,options,other}
+    bags.selection,options.selection,other.selection="slot","slider","row"
+    local focus,bindings
+    local function takeFocus(owner)
+        focus=owner
+        bindings={A=owner,Back=owner,selection=owner.selection}
+        owner.bindings=bindings
+    end
+    local function unchanged(owner,snapshot)
+        assert(not violation and focus==owner and bindings==snapshot)
+        assert(owner.bindings==snapshot and bindings.selection==owner.selection)
+        assert(bindings.A==owner and bindings.Back==owner and not opened)
+    end
+    -- Bind the mock APIs to the same state that passive callbacks must preserve.
+    local function steal(self)
+        focus=self
+        reject(nil,"SetFocus")
+    end
+    methods.SetFocus=steal
+    rawset(env,"SetOverrideBinding",function(owner)
+        bindings.A=owner
+        reject(nil,"SetOverrideBinding")
+    end)
+    rawset(env,"GetBindingKey",function()
+        reject(nil,"GetBindingKey")
+    end)
+    rawset(env,"ClearOverrideBindings",function()
+        bindings.Back=nil
+        reject(nil,"ClearOverrideBindings")
+    end)
+    for i,owner in ipairs(windows) do
+        takeFocus(owner)
+        local before=bindings
         settings["Panel Width"].set(219)
         enable.set("bad")
         assert(settings["Panel Width"].get()==280 and enable.get() and not violation,owner)
@@ -375,9 +412,42 @@ local function simulate(saved, expected, location)
         fire("PLAYER_MONEY")
         fire("PLAYER_MONEY")
         assert(#queue==1)
+        unchanged(owner,before)
+        local nextOwner=windows[i%3+1]
+        takeFocus(nextOwner)
+        local after=bindings
         flush()
+        unchanged(nextOwner,after)
+        assert(before.A==owner and before.Back==owner)
     end
     assert(count==0)
+    local snapshot=bindings
+    for _,mode in ipairs({"useGamepadUI","rotateMinimap","useGamepadUI"}) do
+        fire("CVAR_UPDATE",mode)
+        flush()
+        unchanged(windows[1],snapshot)
+    end
+    enable.set(false)
+    unchanged(windows[1],snapshot)
+    enable.set(true)
+    unchanged(windows[1],snapshot)
+    for key,fault in pairs({
+        SetFocus=function() map:SetFocus() end,
+        SetOverrideBinding=function() env.SetOverrideBinding(map) end,
+        ClearOverrideBindings=function() env.ClearOverrideBindings(bags) end,
+        GetBindingKey=function() env.GetBindingKey("PAD1") end,
+    }) do
+        assert(not pcall(fault) and violation==key)
+        violation=nil
+        assert(pcall(unchanged,bags,snapshot)==(key=="GetBindingKey"))
+        takeFocus(windows[1])
+        snapshot=bindings
+    end
+    -- Let subsequent unexpected reads fail at lookup again.
+    methods.SetFocus=nil
+    for _,key in ipairs({"SetOverrideBinding","ClearOverrideBindings","GetBindingKey"}) do
+        rawset(env,key,nil)
+    end
     assert(v.money.value:find("e5a16c7|r") or os.getenv("MM_BENCH")=="1")
     ns.Attach=attach
     if native then
@@ -417,6 +487,65 @@ local function simulate(saved, expected, location)
         end
 
         local function checkOwnership()
+            local square=map.mask
+            map:SetMaskTexture("newOwner")
+            ns.RefreshPanel()
+            assert(map.mask=="newOwner","refresh reclaimed external mask")
+            enable.set(false)
+            assert(map.mask=="newOwner","disable lost external mask")
+            map:SetMaskTexture("round")
+            enable.set(true)
+            ns.RefreshPanel()
+            assert(map.mask==square)
+            enable.set(false)
+            assert(map.mask=="round")
+            map.GetMaskTexture=false
+            enable.set(true)
+            assert(map.mask==square)
+            enable.set(false)
+            assert(map.mask==[[Textures\MinimapMask]])
+            map.GetMaskTexture=nil
+            map:SetMaskTexture("round")
+            enable.set(true)
+
+            local calendar,owner=env.GameTimeFrame,frame()
+            local zone=env.MinimapZoneText
+            calendar:SetParent(owner)
+            calendar:ClearAllPoints()
+            calendar:SetPoint("TOP",owner,"TOP",3,4)
+            label:ClearAllPoints()
+            label:SetPoint("CENTER",c,"CENTER",13,14)
+            zone:SetFont("font",18,"")
+            zone:SetTextColor(.12,.23,.34)
+            ns.RefreshPanel()
+            assert(calendar.alpha==1 and not tiles[calendar].texture.visible)
+            assert(label.points[1][2]==c and label.points[1][4]==13)
+            assert(zone.size==18 and zone:GetTextColor()==.12)
+            enable.set(false)
+            assert(calendar.parent==owner and calendar.points[1][2]==owner)
+            assert(zone.size==18 and zone:GetTextColor()==.12)
+            zone:SetFont("font",12,"")
+            zone:SetTextColor(1,1,1)
+            calendar:SetParent(c)
+            calendar:ClearAllPoints()
+            calendar:SetPoint("TOP",c,"TOP",6,3)
+            label:ClearAllPoints()
+            label:SetPoint("TOP",c,"TOP",3,4)
+            enable.set(true)
+            calendar:SetParent(owner)
+            label:SetParent(owner)
+            label:ClearAllPoints()
+            label:SetPoint("TOP",owner,"TOP",7,8)
+            enable.set(false)
+            assert(calendar.parent==owner and calendar.points[1][2]==c)
+            assert(label.parent==owner and label.points[1][2]==owner)
+            assert(visibleText.points[1][2]==label)
+            calendar:SetParent(c)
+            calendar:ClearAllPoints()
+            label:SetParent(c)
+            label:ClearAllPoints()
+            label:SetPoint("TOP",c,"TOP",3,4)
+            enable.set(true)
             local zoom,other=map.ZoomIn,map.ZoomOut
             local a,b,d,x,y=zoom:GetPoint(1)
             zoom:ClearAllPoints()

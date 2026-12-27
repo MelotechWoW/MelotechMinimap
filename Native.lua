@@ -9,6 +9,13 @@ local function fade(region)
     region:SetAlpha(0)
 end
 
+local function unfade(region)
+    if region and faded[region] ~= nil then
+        if region:GetAlpha()==0 then region:SetAlpha(faded[region]) end
+        faded[region]=nil
+    end
+end
+
 local function mute(frame)
     if not frame then return end
     fade(frame)
@@ -56,7 +63,11 @@ end
 local function place(f, parent, scale, level, point, relative, x, y, width, height)
     if not f then return end
     local s = remember(f)
-    if s.owner and f:GetParent() ~= s.owner then return end
+    if s.owner and f:GetParent() ~= s.owner then
+        unfade(f)
+        if glyphs[f] then glyphs[f]:Hide() end
+        return false
+    end
     if s.owner == Minimap and not matchesPlacement(f,s) then return end
     s.owner = parent
     f:ClearAllPoints()
@@ -72,6 +83,7 @@ local function place(f, parent, scale, level, point, relative, x, y, width, heig
     s.appliedScale,s.appliedStrata,s.appliedLevel = f:GetScale(),f:GetFrameStrata(),f:GetFrameLevel()
     f:SetPoint(point,parent,relative,x/scale,y/scale)
     s.point,s.relative,s.edge,s.x,s.y = f:GetPoint(1)
+    return true
 end
 
 -- Half-texel insets keep neighboring tiles out of the filtered edges.
@@ -94,7 +106,7 @@ end
 
 function ns.UpdateDaylight(v, day)
     local dial = MinimapCluster.DielFrame
-    if not dial or not frames[dial] then return end
+    if not dial or not frames[dial] or dial:GetParent()~=v.header then return end
     if v.sky ~= nil then day = v.sky end
     if day == nil then day = C_DateAndTime.IsDayTime() end
     glyph(v.header,dial,day and 0 or 32,32,14)
@@ -112,15 +124,21 @@ local function restoreCoordinates()
     if not state then return end
     coordinateState = nil
     local label = state.label
-    if label:GetParent() ~= state.owner then return end
+    local owned = label:GetParent() == state.owner
     local text = state.text
-    if state.textPoints and text:GetParent()==label then
+    if state.textPoints and (text:GetParent()==label or text:GetNumPoints()>0) then
         restorePoints(text,state.textPoints,state.footer)
     end
     if state.h and text:GetJustifyH()==state.appliedH then text:SetJustifyH(state.h) end
     if state.v and text:GetJustifyV()==state.appliedV then text:SetJustifyV(state.v) end
-    if state.owner ~= state.parent then label:SetParent(state.parent) end
-    restorePoints(label,state.points,state.footer)
+    if owned and state.owner ~= state.parent then label:SetParent(state.parent) end
+    if owned or label:GetNumPoints()>0 then restorePoints(label,state.points,state.footer) end
+end
+
+local function anchoredTo(f, parent)
+    if f:GetNumPoints() ~= 1 then return false end
+    local _, relative = f:GetPoint(1)
+    return relative == parent
 end
 
 local function placeCoordinates(label, footer, corner)
@@ -144,7 +162,9 @@ local function placeCoordinates(label, footer, corner)
         coordinateState = {label=label, parent=parent, points=points, footer=footer, textPoints=textPoints,
             text=text, h=text.GetJustifyH and text:GetJustifyH(), v=text.GetJustifyV and text:GetJustifyV(),
             owner=label.SetParent and footer or parent}
-    elseif label:GetParent() ~= coordinateState.owner then
+    elseif label:GetParent() ~= coordinateState.owner or not anchoredTo(label,footer)
+        or (coordinateState.textPoints and (coordinateState.text:GetParent()~=label
+            or not anchoredTo(coordinateState.text,footer))) then
         return
     end
     label:ClearAllPoints()
@@ -163,16 +183,40 @@ end
 
 -- Keep the original FontStrings so Blizzard continues to supply localized text.
 local labels = {}
+local function matches(values,a,b,c,d)
+    return values and values[1]==a and values[2]==b and values[3]==c and values[4]==d
+end
+
+-- Compare client-normalized values so a refresh cannot reclaim a newer style.
+function ns.LabelColor(key,f,r,g,b)
+    local s=labels[key]
+    if not s or s.label~=f then f:SetTextColor(r,g,b) return end
+    if f:GetParent()~=s.owner or (s.tint and not matches(s.tint,f:GetTextColor())) then return end
+    f:SetTextColor(r,g,b)
+    s.tint={f:GetTextColor()}
+end
+
+function ns.LabelFont(key,f,font,size,flags)
+    local s=labels[key]
+    if not s or s.label~=f then f:SetFont(font,size,flags) return end
+    if f:GetParent()~=s.owner or (s.face and not matches(s.face,f:GetFont())) then return end
+    f:SetFont(font,size,flags)
+    s.face={f:GetFont()}
+end
+
 local function releaseLabel(key)
     local s = labels[key]
     if not s then return end
     labels[key] = nil
     local f = s.label
-    if f:GetParent() ~= s.owner then return end
+    if f:GetParent() ~= s.owner then
+        if f:GetNumPoints()>0 then restorePoints(f,s.points,s.owner) end
+        return
+    end
     f:SetParent(s.parent)
     restorePoints(f,s.points,s.owner)
-    f:SetFont(unpack(s.font))
-    f:SetTextColor(unpack(s.color))
+    if matches(s.face,f:GetFont()) then f:SetFont(unpack(s.font)) end
+    if matches(s.tint,f:GetTextColor()) then f:SetTextColor(unpack(s.color)) end
     f:SetJustifyH(s.align)
     f:SetWidth(s.width)
     f:SetMaxLines(s.lines)
@@ -222,26 +266,29 @@ function ns.Attach(v, editing)
     local c, map, w = MinimapCluster, Minimap, v.box:GetWidth()
     local zone, dial, track = c.ZoneTextButton, c.DielFrame, c.Tracking
     local extra = dial and 24 or 0
-    if zone then
-        place(zone,v.header,1,5,"LEFT","LEFT",v.zoneLeft,0,v.zoneWidth+8-v.zoneLeft,v.header:GetHeight()-4)
+    if zone and place(zone,v.header,1,5,"LEFT","LEFT",v.zoneLeft,0,v.zoneWidth+8-v.zoneLeft,v.header:GetHeight()-4) then
         -- Keep the native hover target and tooltip, including when its state art changes.
         fade(zone)
         fade(zone.StateTexture)
         fade(zone.AddTexture)
+    elseif zone then
+        unfade(zone.StateTexture)
+        unfade(zone.AddTexture)
     end
     if v.title == v.zoneFallback then fade(MinimapZoneText) end
     mute(AddonCompartmentFrame)
     if TimeManagerClockButton then
         local button = TimeManagerClockButton
-        fade(button)
         local _,_,relative,x,y = v.clock:GetPoint(1)
-        place(button,v.stats,1,4,"CENTER",relative,x,y,v.clockWidth,v.header:GetHeight())
+        if place(button,v.stats,1,4,"CENTER",relative,x,y,v.clockWidth,v.header:GetHeight()) then
+            fade(button)
+        end
     end
     mute(c.IndicatorFrame and c.IndicatorFrame.MailFrame or MiniMapMailFrame)
-    place(GameTimeFrame,v.header,1,5,"CENTER","LEFT",w-40-extra,0,20,20)
-    glyph(v.header,GameTimeFrame,0,0,13)
-    if track then
-        place(track,v.header,1,5,"CENTER","LEFT",w-18-extra,0,20,20)
+    if place(GameTimeFrame,v.header,1,5,"CENTER","LEFT",w-40-extra,0,20,20) then
+        glyph(v.header,GameTimeFrame,0,0,13)
+    end
+    if track and place(track,v.header,1,5,"CENTER","LEFT",w-18-extra,0,20,20) then
         fade(track)
         if track.Button then
             local state = remember(track.Button)
@@ -249,6 +296,9 @@ function ns.Attach(v, editing)
             track.Button:SetSize(20,20)
             glyph(v.header,track.Button,32,0,13)
         end
+    elseif track and track.Button then
+        unfade(track.Button)
+        if glyphs[track.Button] then glyphs[track.Button]:Hide() end
     end
     if dial then
         place(dial,v.header,16/math.max(1,remember(dial).width),5,"CENTER","LEFT",w-18,0)
@@ -265,12 +315,13 @@ function ns.Attach(v, editing)
     end
     local base = math.max(1,remember(map).width)
     local scale = w/base
-    if not mask then
-        mask = map.GetMaskTexture and map:GetMaskTexture() or [[Textures\MinimapMask]]
-    end
     place(map,v.box,scale,1,"TOPLEFT","TOPLEFT",0,0,base,base)
-    map:SetMaskTexture(square)
-    appliedMask = map.GetMaskTexture and map:GetMaskTexture()
+    -- Acquire once. A later mask change belongs to the client or another addon.
+    if not mask and map:GetParent()==v.box then
+        mask = map.GetMaskTexture and map:GetMaskTexture() or [[Textures\MinimapMask]]
+        map:SetMaskTexture(square)
+        appliedMask = map.GetMaskTexture and map:GetMaskTexture()
+    end
     v.footer:SetFrameLevel(map:GetFrameLevel()+10)
     fade(MinimapBorder)
     fade(MinimapCompassTexture)
@@ -309,7 +360,9 @@ function ns.Detach()
         local owned = f:GetParent() == (s.owner or s.parent)
         local resize = owned and s.sized and math.abs(f:GetWidth()-s.appliedWidth)<.01
             and math.abs(f:GetHeight()-s.appliedHeight)<.01
-        if s.owner and owned then
+        if s.owner and not owned and s.owner~=Minimap and f:GetNumPoints()>0 then
+            restorePoints(f,s.points,s.owner)
+        elseif s.owner and owned then
             local restore = s.owner ~= Minimap or not s.point or matchesPlacement(f,s)
             local scale,strata,level = f:GetScale(),f:GetFrameStrata(),f:GetFrameLevel()
             f:SetParent(s.parent)

@@ -1,3 +1,61 @@
+# 1.0.0 candidate follow-up
+
+2026-12-27 | Forever interface 16001 | Uncommitted fixes over 61ed84f | Release on hold
+
+The independent review covered the earlier candidate below. This follow-up is a local retest. The new mask regression failed on the original implementation at refresh before the fix. The updated Lua 5.1 suite passed on source and on a clean extraction of the candidate ZIP. All 12 extracted runtime files matched the source. Tests and audit records stay outside the archive.
+
+- Apply the square mask once per enabled session. External masks survive refresh and disable when the client exposes the mask getter. Normal disable restores the original. Without a getter the previous texture cannot be identified, so the stock fallback is used. Verify actual client behavior.
+- Calendar reparenting now releases hidden art and preserves independent points. Cleanup removes dependencies on retired frames, including nested coordinate text. External coordinate points, newer zone font sizes and colors and zoom anchor changes survived the simulated cases. Label comparisons use client readback. No new update loops, input handlers or saved settings.
+- Tested distinct bags, Options and unrelated frame owners with selection and A/Back bindings. Focus transfers between queuing money updates and flushing them. Mode changes and disable/re-enable preserve the active state. Deliberate focus theft, foreign reads, overwrites and clears trigger the guards. The expected-owner assertions also catch altered final state. The existing injected layout failure, original balance threshold, 5,334 geometry pairs and newer anchor cases passed.
+- Host simulation repeated the workload below with the same batch sizes. Idle, move, money, burst, combat and disabled elapsed times were below 1, 3, 5, 4, 1 and 2 ms respectively. Allocation deltas and write counts matched the prior candidate, including zero reattachments. Single-run host timings do not measure in-game rendering.
+- Remaining client checks include clock rollover, native A/Back through Options and bags, repeated disable and restoration, taint, protected actions, boss combat and live performance against the stock UI. No live client results inferred from mocks.
+- Pending publication checks include accepted commit and matching branch CI, final archive and checksum, conflicts and authorization. For an enrolled project verify the saved public source URL signed out and separately verify automatic packaging is limited to tags. Neither dashboard setting is confirmed here.
+
+---
+
+# 1.0.0 release candidate audit
+
+2026-12-27 | Forever interface 16001 | Working tree over 61ed84f | Standalone Lua 5.1 simulation
+
+**Hold release.** An independent review and the local audit both reproduced mask ownership loss. The normal suite passes. The additional failures below used in-memory extensions to the same fixture and are not yet permanent regression tests. No runtime changes in this audit.
+
+## Findings and retest criteria
+
+1. High. Native.lua lines 268–273 and 302–306. Start with round, enable, replace the mask with another owner's mask, refresh and disable. Actual result is round. The refresh writes the square mask unconditionally and resets the applied value. Check ownership before every subsequent write and preserve the newer mask through repeated refresh and disable. Test both the changed and unchanged paths, including when the getter is unavailable.
+2. High. Native.lua lines 59, 79–93, 110–161 and 312–327. Reparent the calendar and give it an independent point. Refresh leaves the native button at zero alpha. Reparent without replacing its point and disable leaves the anchor on the retired header. Reparent and reanchor the coordinate container and disable leaves its nested text on the retired footer. Stop styling controls after ownership loss and remove only dependencies on retired regions. Check the new owner, independent anchors, alpha, glyph visibility and nested text separately. Actual client rendering after reparenting is unverified.
+3. Medium. Native.lua lines 150–161 and 166–179. Move coordinates to an independent anchor without changing parent, then refresh. The new point is lost. Change zone font size to 18 or supply a new tint before disabling. Detach unconditionally restores the initial style. Confirmed with stateful font and color mocks. Compare individual properties with last-applied values before writing or restoring. The unchanged path and newer zoom anchors already pass.
+4. Medium. .tools/tests.lua lines 369–379. Bags, Options and Other are assertion labels only. Model distinct focus and binding owners, transfer ownership mid-action, refresh concurrently, cancel and drain pending work. Assert intermediate and final state. Keep deliberate negative cases for idle focus theft, foreign binding reads and writes, and skipped cleanup. Independent review also identified this gap.
+5. Client check. View.lua lines 152–190 and 296 onward. A synthetic change to a 90-unit native time string exceeded the existing column without a new layout. This does not establish actual clipping. Check a one-to-two-digit hour rollover and localized meridiem at narrow widths before deciding whether layout changes are needed.
+
+## Native behavior and coverage
+
+WoW supplies coordinates, zone, time, money, mail, day/night and native menus. The addon arranges controls, renders the three denominations, provides a styled mail indicator and uses native Options. No movement listener, per-frame polling, input overrides or secure layout hooks found. Fallback labels use zone events and a minute timer when full native time is unavailable. Money bursts share a zero-delay timer. Layout and tracking tooltip checks defer until client updates settle. Six-second previews have cancellation guards. Edit Mode callbacks persist while disabled and gate scheduling on Enabled. Native frame fields and optional label availability remain client dependencies.
+
+The normal suite passed on source and extracted runtime. Coverage includes both saved Enabled states, repeated toggles, invalid settings, 5,334 width/font pairs with synthetic metrics, stacking thresholds, newer zoom anchors, coordinate corners, all header styles, mail, previews, Edit Mode, combat deferral and injected layout failure. The 0.5.4 geometry and zoom findings have passing regressions. Additional probes passed missing class data, hidden root money handling, combat disable/re-enable, Edit Mode exit across combat and UI mode changes. Injected focus theft, binding reads/writes and omitted detach each triggered failures as expected. This is simulated input evidence only.
+
+## Host benchmark
+
+One run of the optional MM_BENCH=1 suite. Lua os.clock batch times and allocation deltas with collection paused include mock dispatch, queues and counters. Overhead was not isolated. Comparison uses the earlier recorded 0.5.4 workload, not a matched live baseline. The candidate runtime Lua and artwork match 0.6.5. All batches had zero attach calls.
+
+| Workload | Count | 0.5.4 ms | Candidate ms | Candidate KiB | Balance writes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Empty flush | 1000 | <1 | <1 | 31.3 | 0 |
+| Movement pairs | 1000 | 3 | 4 | 0 | 0 |
+| Money | 1000 | 5 | 4 | 384.1 | 1000 |
+| Ten money and zone pairs per flush | 100 | 4 | 4 | 38.1 | 100 |
+| Combat transitions | 500 | 2 | 2 | 15.6 | 0 |
+| Disabled updates | 1000 | 2 | 2 | 31.3 | 0 |
+
+No unexpected balance writes or reattachments. Sub-millisecond results are below timer resolution. Single-run differences cannot establish performance improvements. Live frame time, CPU, retained memory, input misses, median and p95 latency are unknown.
+
+## Packaging and remaining checks
+
+Manifest, release notes and changelog agree on 1.0.0. The local ZIP extracted to a clean directory with exactly 12 expected files matching the deployed hashes. Tests ran against that extraction using the external harness. No development files shipped. The inventory includes licensing, branding and all five textures. Local test command matches validation-only CI. Packaging metadata excludes development files. The prior review lacked candidate-specific evidence, now recorded here.
+
+Before acceptance, resolve findings and rerun probes. Compare stock UI and enabled addon on the same client and hardware. Check clean startup, upgrades, menus, clock rollover, native coordinate updates, actual mail, repeated restoration, hidden UI, bags and Options with physical A/Back, input mode switches, boss combat, Lua errors, taint and blocked actions. Record live performance separately. The extracted build has not been run in WoW. Verify final accepted commit, CI, package, tag and draft conflicts and distribution configuration before publication.
+
+---
+
 # 0.5.4 feature freeze audit
 
 2026-12-27 · Forever 1.60.1.71619 · Interface 16001 · working tree based on 47a5f13 (0.5.2)

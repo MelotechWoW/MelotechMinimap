@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.0.0
+
+Preserve newer minimap masks, coordinate anchors and label styles when refreshing or disabling. Release controls moved by other addons.
+
+First release for WoW Forever. No other addons are required.
+
+- Move the square minimap in Edit Mode and adjust its width, font size and transparency in Options > AddOns > Melotech Minimap.
+- Choose a header style with Vibe. Class Based follows the current character's class color.
+- Pick a corner for coordinates when WoW provides them. Customize the clock color and toggle the unread mail animation.
+
+Disable other minimap layout addons before use. Some third-party buttons may still follow a circle.
+
 ## 0.6.5
 
 Changed For the Horde to glowing crimson smoke with shaded top and bottom edges.

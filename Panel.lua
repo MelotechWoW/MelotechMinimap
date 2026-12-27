@@ -13,7 +13,7 @@ function ns.UpdateMail()
 end
 
 function ns.UpdateClockColor()
-    if live() then view.clock:SetTextColor(db.red/100,db.green/100,db.blue/100) end
+    if live() then ns.LabelColor("time",view.clock,db.red/100,db.green/100,db.blue/100) end
 end
 
 local function dismissTrackingTip()

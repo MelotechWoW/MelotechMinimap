@@ -236,7 +236,7 @@ local function applyVibe(v,w,row,alpha)
     if not palette then
         for _, strip in ipairs(v.banners) do strip:Hide() end
         v.header:SetBackdropColor(.16,.125,.065,alpha)
-        v.title:SetTextColor(.90,.75,.46)
+        ns.LabelColor("zone",v.title,.90,.75,.46)
         return
     end
     if v.db.vibe == 4 then
@@ -244,7 +244,7 @@ local function applyVibe(v,w,row,alpha)
         v.header:SetBackdropColor(color.r*.16,color.g*.16,color.b*.16,alpha)
     elseif v.db.vibe == 2 then v.header:SetBackdropColor(.30,.008,.012,alpha)
     else v.header:SetBackdropColor(.012,.06,.21,alpha) end
-    v.title:SetTextColor(.96,.92,.82)
+    ns.LabelColor("zone",v.title,.96,.92,.82)
     for i=1,#stops-1 do
         local left, right = stops[i], stops[i+1]
         local strip = v.banners[i]
@@ -276,8 +276,10 @@ function ns.Layout(v, editing)
     v.mover:SetShown(editing)
     applyVibe(v,w,row,alpha)
     stats:SetBackdropColor(.04,.035,.025,alpha)
-    v.clock:SetTextColor(d.red/100,d.green/100,d.blue/100)
-    for _, label in ipairs({v.title,v.clock,v.money}) do label:SetFont(v.font,size,v.flags) end
+    ns.LabelColor("time",v.clock,d.red/100,d.green/100,d.blue/100)
+    ns.LabelFont("zone",v.title,v.font,size,v.flags)
+    ns.LabelFont("time",v.clock,v.font,size,v.flags)
+    v.money:SetFont(v.font,size,v.flags)
     if v.title == v.zoneFallback then v.title:SetText(GetMinimapZoneText()) end
     local extra = MinimapCluster.DielFrame and 24 or 0
     v.zoneWidth = w-78-extra
