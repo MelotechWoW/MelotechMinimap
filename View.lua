@@ -24,6 +24,10 @@ local function mailTip(v)
         GameTooltip:Show()
         return
     end
+    if MinimapMailFrameUpdate then
+        MinimapMailFrameUpdate()
+        return
+    end
     local senders = {GetLatestThreeSenders()}
     FormatUnreadMailTooltip(GameTooltip, #senders > 0 and HAVE_MAIL_FROM or HAVE_MAIL, senders)
     GameTooltip:Show()
@@ -80,6 +84,7 @@ function ns.Build(db, category)
     v.title:SetMaxLines(1)
 
     v.clock = text(v.stats)
+    v.zoneFallback,v.clockFallback = v.title,v.clock
     v.money = text(v.stats, "WhiteNormalNumberFont")
     v.money:SetWordWrap(true)
     local font, _, flags = v.clock:GetFont()
@@ -87,10 +92,6 @@ function ns.Build(db, category)
     v.box = CreateFrame("Frame", nil, root)
     v.footer = CreateFrame("Frame", nil, v.box)
     v.footer:SetAllPoints(v.box)
-    v.coords = text(v.footer)
-    v.coords:SetPoint("BOTTOMLEFT", 6, 10)
-    v.coords:SetTextColor(.82,.79,.70,.65)
-    v.coords:SetShadowOffset(1,-1)
     v.headerLine = v.header:CreateTexture(nil, "ARTWORK")
     v.statsLine = v.stats:CreateTexture(nil, "ARTWORK")
     v.headerLine:SetColorTexture(.55,.48,.36,.4)
@@ -150,29 +151,8 @@ function ns.Build(db, category)
     return v
 end
 
-function ns.Coordinates(v)
-    local inside, kind = IsInInstance()
-    local hide = inside and (kind == "party" or kind == "raid")
-    local id = not hide and C_Map.GetBestMapForUnit("player")
-    local pos = id and C_Map.GetPlayerMapPosition(id, "player")
-    if pos then
-        local x,y = pos:GetXY()
-        if not (issecretvalue and (issecretvalue(x) or issecretvalue(y)))
-            and type(x) == "number" and type(y) == "number" then
-            local a,b = math.floor(x*1000+.5), math.floor(y*1000+.5)
-            if v.x ~= a or v.y ~= b then
-                v.x, v.y = a,b
-                v.coords:SetFormattedText("%.1f, %.1f", a/10,b/10)
-                v.coords:Show()
-            end
-            return
-        end
-    end
-    v.x, v.y = nil,nil
-    v.coords:Hide()
-end
-
 function ns.Time(v)
+    if v.clock ~= v.clockFallback then return end
     if GameTime_GetTime then
         v.clock:SetText(GameTime_GetTime(true))
     else
@@ -181,11 +161,23 @@ function ns.Time(v)
     end
 end
 
+-- The standard coin string can omit zero denominations and has no per-unit colors.
 function ns.Balance(v)
     local n = GetMoney()
-    local size = math.max(9, v.db.size-1)
-    v.money:SetFormattedText("|cffffd100%s|r |A:coin-gold:%d:%d:0:1|a  |cffd8d8e0%d|r |A:coin-silver:%d:%d:0:1|a  |cffe5a16c%d|r |A:coin-copper:%d:%d:0:1|a",
+    local size = math.max(9,v.db.size-1)
+    v.money:SetFormattedText("|cffffd100%s|r |A:coin-gold:%d:%d|a  |cffd8d8e0%d|r |A:coin-silver:%d:%d|a  |cffe5a16c%d|r |A:coin-copper:%d:%d|a",
         BreakUpLargeNumbers(math.floor(n/10000)), size,size, math.floor(n/100)%100, size,size, n%100, size,size)
+end
+
+-- Money changes need a layout pass only when the row geometry actually changes.
+function ns.UpdateBalance(v)
+    ns.Balance(v)
+    local w = v.db.width-4
+    local row = math.max(24,v.db.size+8)
+    local width = v.clock:GetUnboundedStringWidth()
+    local stacked = width+v.money:GetUnboundedStringWidth()+80 > w
+    local mh = math.max(row,math.ceil(v.money:GetStringHeight())+12)
+    return stacked ~= v.stacked or (stacked and row+mh-1 or row) ~= v.infoHeight
 end
 
 local function point(obj, ...)
@@ -214,8 +206,7 @@ function ns.Layout(v, editing)
     stats:SetBackdropColor(.04,.035,.025,alpha)
     v.clock:SetTextColor(d.red/100,d.green/100,d.blue/100)
     for _, label in ipairs({v.title,v.clock,v.money}) do label:SetFont(v.font,size,v.flags) end
-    v.coords:SetFont(v.font, math.max(8,size-3), v.flags)
-    v.title:SetText(GetMinimapZoneText())
+    if v.title == v.zoneFallback then v.title:SetText(GetMinimapZoneText()) end
     local extra = MinimapCluster.DielFrame and 24 or 0
     v.zoneWidth = w-78-extra
     local inset = (row-size)/2
@@ -226,16 +217,26 @@ function ns.Layout(v, editing)
     v.headerLine:SetSize(1,row-12)
     ns.Time(v)
     ns.Balance(v)
+    ns.ArrangeStats(v)
+    ns.Mail(v,true)
+end
+
+function ns.ArrangeStats(v)
+    local d, root, header, stats = v.db, v.root, v.header, v.stats
+    local w, row = d.width-4, math.max(24,d.size+8)
     local clock, money = v.clock, v.money
-    local cw = math.max(w*.32, clock:GetUnboundedStringWidth()+18)
-    local stacked = cw+money:GetUnboundedStringWidth()+60 > w
+    local width = clock:GetUnboundedStringWidth()
+    local cw = math.max(w*.32,width+18)
+    local stacked = width+money:GetUnboundedStringWidth()+80 > w
+    v.clockWidth = stacked and w or cw
     money:SetWidth(w-(stacked and 64 or cw+60))
-    local mh = math.max(row, math.ceil(money:GetStringHeight())+10)
-    local info = stacked and row+mh or math.max(row,mh)
+    local mh = math.max(row, math.ceil(money:GetStringHeight())+12)
+    local info = stacked and row+mh-1 or row
+    v.stacked, v.infoHeight = stacked,info
     if stacked then
         point(clock,"CENTER",stats,"TOP",0,-row/2)
         point(money,"CENTER",stats,"BOTTOM",0,mh/2)
-        point(v.statsLine,"TOP",stats,"TOP",0,-row)
+        point(v.statsLine,"TOP",stats,"TOP",0,1-row)
         v.statsLine:SetSize(w-8,1)
     else
         point(clock,"CENTER",stats,"LEFT",cw/2,0)
@@ -251,6 +252,4 @@ function ns.Layout(v, editing)
     point(stats,"TOPLEFT",header,"BOTTOMLEFT",0,0)
     v.box:SetSize(w,w)
     point(v.box,"TOPLEFT",stats,"BOTTOMLEFT",0,0)
-    ns.Mail(v,true)
-    ns.Coordinates(v)
 end

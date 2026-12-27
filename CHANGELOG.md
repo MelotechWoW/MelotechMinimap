@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.5.2
+
+Restored full clock formatting, a pale blue clock tint, denomination colors, coin spacing and adaptive row sizing.
+
+## 0.5.1
+
+Moved native coordinates to the upper right with equal padding. Enlarged coin icons and raised them one UI unit to align with the digits.
+
+## 0.5.0
+
+Prefer native zone and clock labels, currency formatting and the mail tooltip. Coalesce money updates, skip unnecessary map layouts on combat exit and stop tracking menu callbacks while disabled.
+
+## 0.4.2
+
+Use the native coordinate display when available. Removed custom position queries, speed checks, movement events and coordinate polling.
+
+## 0.4.1
+
+Fixed a combat refresh error when player speed is restricted. Skip coordinate tracking in dungeons and raids.
+
+## 0.4.0
+
+Started the next development cycle with the 0.3.9 panel and settings unchanged.
+
 ## 0.3.9
 
 Matched zone text left padding to the vertical inset at each font size and extended the tooltip target to follow it.

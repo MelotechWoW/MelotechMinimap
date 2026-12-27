@@ -33,11 +33,13 @@ local function place(f, parent, scale, level, point, relative, x, y, width, heig
     f:SetParent(parent)
     if width then
         s.sized = true
+        s.appliedWidth,s.appliedHeight = width,height
         f:SetSize(width,height)
     end
     f:SetScale(scale)
     f:SetFrameStrata(parent:GetFrameStrata())
     f:SetFrameLevel(parent:GetFrameLevel()+level)
+    s.appliedScale,s.appliedStrata,s.appliedLevel = f:GetScale(),f:GetFrameStrata(),f:GetFrameLevel()
     f:SetPoint(point,parent,relative,x/scale,y/scale)
 end
 
@@ -66,6 +68,102 @@ function ns.UpdateDaylight(v, day)
     if day == nil then day = C_DateAndTime.IsDayTime() end
     glyph(v.header,dial,day and 0 or 32,32,14)
 end
+-- WoW owns coordinate text, visibility and updates. Only move its display.
+local coordinateState
+local function restoreCoordinates()
+    local state = coordinateState
+    if not state then return end
+    coordinateState = nil
+    local label = state.label
+    if label:GetParent() ~= state.owner then return end
+    local relative = label:GetNumPoints() > 0 and select(2,label:GetPoint(1))
+    if relative == state.footer then
+        label:ClearAllPoints()
+        if state.owner ~= state.parent then label:SetParent(state.parent) end
+        for _,point in ipairs(state.points) do label:SetPoint(unpack(point,1,5)) end
+    elseif state.owner ~= state.parent then
+        label:SetParent(state.parent)
+    end
+end
+
+local function placeCoordinates(label, footer)
+    if coordinateState and coordinateState.label ~= label then restoreCoordinates() end
+    if not label then return end
+    if not coordinateState then
+        local points = {}
+        for i=1,label:GetNumPoints() do points[i]={label:GetPoint(i)} end
+        local parent = label:GetParent()
+        coordinateState = {label=label, parent=parent, points=points, footer=footer,
+            owner=label.SetParent and footer or parent}
+    elseif label:GetParent() ~= coordinateState.owner then
+        return
+    end
+    label:ClearAllPoints()
+    if label.SetParent and label:GetParent() ~= footer then label:SetParent(footer) end
+    label:SetPoint("TOPRIGHT",footer,"TOPRIGHT",-8,-8)
+end
+
+-- Keep the original FontStrings so Blizzard continues to supply localized text.
+local labels = {}
+local function releaseLabel(key)
+    local s = labels[key]
+    if not s then return end
+    labels[key] = nil
+    local f = s.label
+    if f:GetParent() ~= s.owner then return end
+    local anchor = f:GetNumPoints() > 0 and select(2,f:GetPoint(1))
+    f:SetParent(s.parent)
+    if not anchor or anchor == s.owner then
+        f:ClearAllPoints()
+        for _,p in ipairs(s.points) do f:SetPoint(unpack(p,1,5)) end
+    end
+    f:SetFont(unpack(s.font))
+    f:SetTextColor(unpack(s.color))
+    f:SetJustifyH(s.align)
+    f:SetWidth(s.width)
+    f:SetMaxLines(s.lines)
+end
+
+local function useLabel(key, label, parent, fallback)
+    if labels[key] and labels[key].label ~= label then releaseLabel(key) end
+    if not label or not label.SetParent or not label.GetMaxLines or not label:GetFont() then
+        fallback:Show()
+        return fallback
+    end
+    local state = labels[key]
+    if not state then
+        local points = {}
+        for i=1,label:GetNumPoints() do points[i]={label:GetPoint(i)} end
+        state = {label=label,parent=label:GetParent(),owner=parent,points=points,
+            font={label:GetFont()},color={label:GetTextColor()},align=label:GetJustifyH(),
+            width=label:GetWidth(),lines=label:GetMaxLines()}
+        labels[key] = state
+        label:ClearAllPoints()
+        label:SetParent(parent)
+        label:SetJustifyH(key=="zone" and "LEFT" or "CENTER")
+        label:SetMaxLines(1)
+        if key=="time" then label:SetWidth(0) end
+    elseif label:GetParent() ~= parent then
+        fallback:Show()
+        return fallback
+    end
+    fallback:Hide()
+    return label
+end
+
+function ns.BindLabels(v)
+    v.title = useLabel("zone",MinimapZoneText,v.header,v.zoneFallback)
+    local ticker = TimeManagerClockButton and TimeManagerClockTicker
+    -- Some clock buttons omit the meridiem. Keep their click target in either layout.
+    if ticker and GameTime_GetTime then
+        local current = ticker:GetText()
+        if (issecretvalue and issecretvalue(current)) or current ~= GameTime_GetTime(true) then
+            ticker = nil
+        end
+    end
+    v.clock = useLabel("time",ticker,v.stats,v.clockFallback)
+end
+
 function ns.Attach(v, editing)
     local c, map, w = MinimapCluster, Minimap, v.box:GetWidth()
     local zone, dial, track = c.ZoneTextButton, c.DielFrame, c.Tracking
@@ -77,9 +175,14 @@ function ns.Attach(v, editing)
         fade(zone.StateTexture)
         fade(zone.AddTexture)
     end
-    fade(MinimapZoneText)
+    if v.title == v.zoneFallback then fade(MinimapZoneText) end
     mute(AddonCompartmentFrame)
-    mute(TimeManagerClockButton)
+    if TimeManagerClockButton then
+        local button = TimeManagerClockButton
+        fade(button)
+        local _,_,relative,x,y = v.clock:GetPoint(1)
+        place(button,v.stats,1,4,"CENTER",relative,x,y,v.clockWidth,v.header:GetHeight())
+    end
     mute(c.IndicatorFrame and c.IndicatorFrame.MailFrame or MiniMapMailFrame)
     place(GameTimeFrame,v.header,1,5,"CENTER","LEFT",w-40-extra,0,20,20)
     glyph(v.header,GameTimeFrame,0,0,13)
@@ -87,7 +190,8 @@ function ns.Attach(v, editing)
         place(track,v.header,1,5,"CENTER","LEFT",w-18-extra,0,20,20)
         fade(track)
         if track.Button then
-            remember(track.Button).sized = true
+            local state = remember(track.Button)
+            state.sized,state.appliedWidth,state.appliedHeight = true,20,20
             track.Button:SetSize(20,20)
             glyph(v.header,track.Button,32,0,13)
         end
@@ -100,8 +204,8 @@ function ns.Attach(v, editing)
     if c.Selection then
         if editing then mute(c.Selection)
         elseif muted[c.Selection] ~= nil then
-            c.Selection:EnableMouse(muted[c.Selection])
-            c.Selection:SetAlpha(faded[c.Selection])
+            if not c.Selection:IsMouseEnabled() then c.Selection:EnableMouse(muted[c.Selection]) end
+            if c.Selection:GetAlpha()==0 then c.Selection:SetAlpha(faded[c.Selection]) end
             muted[c.Selection], faded[c.Selection] = nil,nil
         end
     end
@@ -119,14 +223,16 @@ function ns.Attach(v, editing)
     fade(MinimapCompassTextureUnderlay)
     fade(MinimapNorthTag)
     fade(c.GamepadHudBackground)
-    fade(c.MinimapContainer and c.MinimapContainer.PlayerCoords)
-    fade(map.PlayerCoords)
+    placeCoordinates((c.MinimapContainer and c.MinimapContainer.PlayerCoords) or map.PlayerCoords, v.footer)
     place(map.ZoomIn or MinimapZoomIn,map,1/scale,15,"CENTER","BOTTOMRIGHT",-12/scale,34/scale)
     place(map.ZoomOut or MinimapZoomOut,map,1/scale,15,"CENTER","BOTTOMRIGHT",-12/scale,12/scale)
     place(c.InstanceDifficulty,map,1/scale,12,"BOTTOMRIGHT","BOTTOMRIGHT",-4/scale,4/scale)
 end
 
 function ns.Detach()
+    releaseLabel("zone")
+    releaseLabel("time")
+    restoreCoordinates()
     for _,icon in pairs(glyphs) do icon:Hide() end
     for region,alpha in pairs(faded) do
         if region:GetAlpha() == 0 then region:SetAlpha(alpha) end
@@ -143,18 +249,22 @@ function ns.Detach()
         mask, appliedMask = nil,nil
     end
     for f,s in pairs(frames) do
-        if s.owner and f:GetParent() == s.owner then
+        local owned = f:GetParent() == (s.owner or s.parent)
+        local resize = owned and s.sized and math.abs(f:GetWidth()-s.appliedWidth)<.01
+            and math.abs(f:GetHeight()-s.appliedHeight)<.01
+        if s.owner and owned then
             local relative = f:GetNumPoints() > 0 and select(2,f:GetPoint(1))
+            local scale,strata,level = f:GetScale(),f:GetFrameStrata(),f:GetFrameLevel()
             f:SetParent(s.parent)
-            f:SetScale(s.scale)
-            f:SetFrameStrata(s.strata)
-            f:SetFrameLevel(s.level)
+            if scale == s.appliedScale then f:SetScale(s.scale) end
+            f:SetFrameStrata(strata == s.appliedStrata and s.strata or strata)
+            f:SetFrameLevel(level == s.appliedLevel and s.level or level)
             if not relative or relative == s.owner then
                 f:ClearAllPoints()
-                for _,p in ipairs(s.points) do f:SetPoint(unpack(p)) end
+                for _,p in ipairs(s.points) do f:SetPoint(unpack(p,1,5)) end
             end
         end
-        if s.sized then f:SetSize(s.width,s.height) end
+        if resize then f:SetSize(s.width,s.height) end
         frames[f]=nil
     end
 end

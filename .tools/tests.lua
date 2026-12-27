@@ -1,9 +1,10 @@
 local name = "MelotechMinimap"
-local function simulate(saved, expected)
+local function simulate(saved, expected, location)
+    local native = location=="container"
     local expectedAnimation = not saved or saved.mailAnimation~=false
     local env, ns, frames, settings, callbacks, queue = {}, {}, {}, {}, {}, {}
-    local combat, instance, secret, mail, amount, moving = false,false,false,false,120304,false
-    local violation, opened, ticker, clock
+    local combat, mail, amount = false,false,120304
+    local violation, opened, clock
     local function reject(_, key)
         violation = key
         error("Unexpected access: "..key)
@@ -66,11 +67,18 @@ local function simulate(saved, expected)
             OnHide=true,OnEnter=true,OnLeave=true})[key])
         self.scripts[key]=fn
     end
-    function methods:RegisterEvent(key) self.events[key]=true end
+    function methods:RegisterEvent(key)
+        assert(not key:find("MOVING") and not key:find("PLAYER_CONTROL"))
+        self.events[key]=true
+    end
     function methods:UnregisterEvent(key) self.events[key]=nil end
     function methods:UnregisterAllEvents() self.events={} end
-    function methods:GetFont() return "font",12,"" end
+    function methods:GetFont() return "font",self.size,"" end
+    function methods:GetTextColor() return 1,1,1,1 end
+    function methods:GetMaxLines() return 1 end
+    function methods:GetJustifyH() return "CENTER" end
     function methods:SetFont(_,size) self.size=size end
+    function methods:GetText() return self.value end
     function methods:SetText(s) self.value=s end
     function methods:SetFormattedText(...) self.value=string.format(...) end
     function methods:GetUnboundedStringWidth()
@@ -104,8 +112,12 @@ local function simulate(saved, expected)
     c.DielFrame.Background,c.DielFrame.decor=frame(),frame()
     c.IndicatorFrame={MailFrame=frame()}
     c.InstanceDifficulty,c.Selection,c.GamepadHudBackground=frame(),frame(),frame()
-    c.MinimapContainer={PlayerCoords=frame()}
-    map.PlayerCoords,map.ZoomIn,map.ZoomOut=frame(),frame(),frame()
+    local label=frame(nil,nil,c)
+    label:SetPoint("TOP",c,"TOP",3,4)
+    label:SetText("Native")
+    c.MinimapContainer={PlayerCoords=location=="container" and label or false}
+    map.PlayerCoords=location=="map" and label or false
+    map.ZoomIn,map.ZoomOut=frame(),frame()
     map.parent,map.mask=c,"round"
     map:SetPoint("TOP",c,"TOP",1,2)
     map:SetPoint("LEFT",c,"LEFT",3,4)
@@ -113,6 +125,22 @@ local function simulate(saved, expected)
     env.GameTimeFrame,env.TimeManagerClockButton,env.AddonCompartmentFrame=button(),frame(),frame()
     env.MinimapZoneText,env.MinimapBorder,env.MinimapCompassTexture=frame(),frame(),frame()
     env.MinimapNorthTag,env.MinimapCompassTextureUnderlay=frame(),frame()
+    env.TimeManagerClockTicker=false
+    env.MinimapMailFrameUpdate=false
+    env.C_CurrencyInfo=false
+    local mailTips=0
+    env.MinimapZoneText.parent=c.ZoneTextButton
+    env.MinimapZoneText:SetPoint("CENTER",c.ZoneTextButton,"CENTER",0,0)
+    env.MinimapZoneText:SetText("Tarren Mill")
+    if native then
+        env.TimeManagerClockTicker=frame(nil,nil,env.TimeManagerClockButton)
+        env.TimeManagerClockTicker:SetPoint("CENTER",env.TimeManagerClockButton,"CENTER",0,0)
+        env.TimeManagerClockTicker:SetText("10:46")
+        env.MinimapMailFrameUpdate=function() mailTips=mailTips+1 end
+        env.C_CurrencyInfo={GetCoinTextureString=function(n,size) return "coins "..n.." |Tgold:"..size..":"..size..":2:0:64:64|t |A:coin-silver:"..size..":"..size.."|a |Tcopper:"..size.."|t" end}
+    else
+        env.MinimapZoneText.SetParent=false
+    end
     env.GameTooltip=frame()
     function env.GameTooltip:IsOwned(f) return self.parent==f end
     function env.GameTooltip:SetOwner(f) self.parent=f end
@@ -123,27 +151,29 @@ local function simulate(saved, expected)
     local previewTimer
     env.C_Timer={
         After=function(_,fn) table.insert(queue,fn) end,
-        NewTicker=function(_,fn) ticker=timer(fn) return ticker end,
+        NewTicker=function() reject(nil,"NewTicker") end,
         NewTimer=function(seconds,fn)
+            if seconds==0 then
+                local t=timer(fn)
+                table.insert(queue,function() if not t.cancelled then t.run() end end)
+                return t
+            end
             if seconds==6 then previewTimer=timer(fn) return previewTimer end
             clock=timer(fn) return clock
         end,
     }
     env.C_DateAndTime={IsDayTime=function() return true end}
     env.GetServerTime=function() return 33 end
-    env.GetUnitSpeed=function() return moving and 3 or 0 end
-    env.UnitOnTaxi=function() return false end
-    env.GameTime_GetTime=function() return "10:46" end
+    env.issecretvalue=function() return false end
+    local time="10:46"
+    env.GameTime_GetTime=function(full) assert(full) return time end
     env.GetMoney=function() return amount end
     env.BreakUpLargeNumbers=tostring
     env.GetMinimapZoneText=function() return "Tarren Mill" end
-    env.IsInInstance=function() return instance,"party" end
-    env.issecretvalue=function() return secret end
-    env.C_Map={GetBestMapForUnit=function() return 7 end,
-        GetPlayerMapPosition=function() return {GetXY=function() return .253,.612 end} end}
     env.IsLoggedIn=function() return true end
     env.InCombatLockdown=function() return combat end
-    env.EventRegistry={RegisterCallback=function(_,key,fn) callbacks[key]=fn end}
+    env.EventRegistry={RegisterCallback=function(_,key,fn) assert(not callbacks[key]) callbacks[key]=fn end,
+        UnregisterCallback=function(_,key) callbacks[key]=nil end}
     env.CreateFrame=frame
     env.C_AddOns={GetAddOnMetadata=function(n,k) assert(n==name and k=="Version") return "test" end}
     env.MinimalSliderWithSteppersMixin={Label={Right=1}}
@@ -191,7 +221,11 @@ local function simulate(saved, expected)
     assert(v.root.visible and map.parent==v.box and map.mask:find("ChatFrameBackground"))
     assert(map.width*map.scale==v.box.width and v.header.width==v.box.width)
     assert(v.root.height==v.header.height+v.stats.height+v.box.height+4)
-    assert(v.coords.points[1][3]==10)
+    if location then
+        assert(label.parent==v.footer and label.points[1][1]=="TOPRIGHT" and label.points[1][3]=="TOPRIGHT" and label.points[1][4]==-8 and label.points[1][5]==-8 and label.value=="Native")
+    else
+        assert(label.parent==c)
+    end
     assert(tiles[env.GameTimeFrame].left==.5/64 and tiles[c.Tracking.Button].left==32.5/64)
     assert(tiles[env.GameTimeFrame].texture.width==13 and tiles[c.Tracking.Button].texture.width==13)
     assert(env.GameTimeFrame.width==20 and c.Tracking.Button.width==20)
@@ -206,9 +240,19 @@ local function simulate(saved, expected)
     assert(v.title.value=="Tarren Mill" and v.clock.value=="10:46")
     assert(env.MinimapBorder.alpha==0 and env.TimeManagerClockButton.alpha==0)
     assert(c.Tracking.parent==v.header and env.GameTimeFrame.parent==v.header)
-    assert(v.money.value:find("12|r") and v.coords.value=="25.3, 61.2")
-    assert(not ticker and not v.mover.visible and not opened)
-    assert(v.money.value:find("coin%-gold:11:11:0:1"))
+    if native then
+        assert(v.title==env.MinimapZoneText and v.clock==env.TimeManagerClockTicker and not clock)
+        assert(v.money.value=="|cffffd10012|r |A:coin-gold:11:11|a  |cffd8d8e03|r |A:coin-silver:11:11|a  |cffe5a16c4|r |A:coin-copper:11:11|a")
+        time="10:47"
+        v.clock:SetText(time)
+        v.title:SetText("Client zone")
+        fire("ZONE_CHANGED")
+        assert(v.title.value=="Client zone" and v.clock.value=="10:47" and #queue==0)
+    else
+        assert(v.money.value:find("12|r") and clock)
+    end
+    assert(not v.mover.visible and not opened)
+    if not native then assert(v.money.value:find("coin%-gold:11:11")) end
     assert(c.ZoneTextButton.alpha==0 and c.ZoneTextButton.mouse and env.GameTimeFrame.mouse)
     local r,g,b=v.db.red,v.db.green,v.db.blue
     settings["Clock Color"].click()
@@ -238,15 +282,55 @@ local function simulate(saved, expected)
     menu=false
     callbacks["MenuProxy.OnHide"]()
     assert(not v.tipObserver.visible)
+    if os.getenv("MM_BENCH")=="1" and location=="container" then
+        local attaches, writes, originalAttach, originalBalance = 0,0,ns.Attach,ns.Balance
+        ns.Attach=function(...) attaches=attaches+1 return originalAttach(...) end
+        ns.Balance=function(...) writes=writes+1 return originalBalance(...) end
+        local function workload(label,n,action)
+            collectgarbage("collect")
+            local mem=collectgarbage("count")
+            collectgarbage("stop")
+            attaches,writes=0,0
+            local start=os.clock()
+            for i=1,n do action(i) end
+            local elapsed=os.clock()-start
+            local allocated=collectgarbage("count")-mem
+            collectgarbage("restart")
+            assert(not violation)
+            print(string.format("%s n=%d attach=%d balance=%d ms=%.2f KiB=%.1f", label,n,attaches,writes,elapsed*1000,allocated))
+        end
+        workload("idle",1000,flush)
+        workload("move",1000,function() fire("PLAYER_STARTED_MOVING") fire("PLAYER_STOPPED_MOVING") end)
+        workload("money",1000,function() amount=amount+1 fire("PLAYER_MONEY") flush() end)
+        workload("burst",100,function()
+            for i=1,10 do amount=amount+1 fire("PLAYER_MONEY") fire("ZONE_CHANGED") end
+            flush()
+        end)
+        workload("combat",500,function()
+            combat=true fire("PLAYER_REGEN_DISABLED")
+            combat=false fire("PLAYER_REGEN_ENABLED") flush()
+        end)
+        enable.set(false)
+        workload("disabled",1000,function() fire("PLAYER_MONEY") flush() end)
+        enable.set(true)
+        ns.Attach,ns.Balance=originalAttach,originalBalance
+    end
+    local count,attach=0,ns.Attach
+    ns.Attach=function(...) count=count+1 return attach(...) end
     for _,owner in ipairs({"Bags","Options","Other"}) do
         settings["Panel Width"].set(219)
         enable.set("bad")
         assert(settings["Panel Width"].get()==280 and enable.get() and not violation,owner)
         fire("ZONE_CHANGED")
+        amount=amount+1
+        fire("PLAYER_MONEY")
         fire("PLAYER_MONEY")
         assert(#queue==1)
         flush()
     end
+    assert(count==0)
+    assert(v.money.value:find("e5a16c7|r") or os.getenv("MM_BENCH")=="1")
+    ns.Attach=attach
     settings["Panel Width"].set(220)
     settings["Font Size"].set(22)
     assert(v.title.points[1][4]==4 and c.ZoneTextButton.points[1][4]==2)
@@ -288,20 +372,19 @@ local function simulate(saved, expected)
     fire("UPDATE_PENDING_MAIL")
     assert(v.mail.visible)
     v.mail.scripts.OnEnter(v.mail)
+    if native then assert(mailTips>0) end
     mail=false
     fire("UPDATE_PENDING_MAIL")
     assert(not v.mail.visible and not env.GameTooltip.visible and not v.mailPulse:IsPlaying())
-    moving=true
+    -- No movement, speed or map APIs exist in this simulation.
+    label:Hide()
+    label:SetText("Updated by client")
+    combat=true
+    fire("PLAYER_REGEN_DISABLED")
     fire("PLAYER_STARTED_MOVING")
-    instance=true
-    ticker.run()
-    assert(not v.coords.visible)
-    instance,secret=false,true
-    ticker.run()
-    assert(not v.coords.visible)
-    moving,secret=false,false
-    fire("PLAYER_STOPPED_MOVING")
-    assert(v.coords.visible and ticker.cancelled)
+    combat=false
+    fire("PLAYER_REGEN_ENABLED")
+    assert(v.root.visible and not label.visible and label.value=="Updated by client")
     callbacks["EditMode.Enter"]()
     flush()
     assert(v.mover.visible and not c.Selection.mouse)
@@ -326,9 +409,15 @@ local function simulate(saved, expected)
     stale.run()
     assert(not v.mailPulse:IsPlaying())
     assert(stale.cancelled and v.sky==nil)
-    assert(v.root.visible and clock.cancelled)
+    assert(v.root.visible and (not clock or clock.cancelled))
+    assert(not callbacks["MenuProxy.OnShow"] and not callbacks["MenuProxy.OnHide"])
     combat=false
     fire("PLAYER_REGEN_ENABLED")
+    if native then
+        assert(env.TimeManagerClockTicker.parent==env.TimeManagerClockButton)
+        assert(env.MinimapZoneText.parent==c.ZoneTextButton and env.MinimapZoneText.points[1][1]=="CENTER")
+    end
+    assert(label.parent==c and label.points[1][1]=="TOP" and label.points[1][5]==4)
     assert(not v.root.visible and map.parent==c and map.mask=="round" and #map.points==2)
     assert(c.DielFrame.alpha==1 and env.GameTimeFrame.alpha==1 and c.Tracking.alpha==1 and c.Tracking.Button.alpha==1)
     assert(not tiles[c.DielFrame].texture.visible)
@@ -344,11 +433,31 @@ local function simulate(saved, expected)
     assert(not ok and err:find("injected") and map.parent==c and not v.root.visible)
     map.SetMaskTexture=original
     enable.set(false)
+    local owner=frame()
+    local priorButton=env.TimeManagerClockButton
+    env.TimeManagerClockButton=false
+    env.MinimapCluster.DielFrame=false
     enable.set(true)
+    assert(v.clock==v.clockFallback and clock and not clock.cancelled)
+    env.TimeManagerClockButton=priorButton
+    fire("ADDON_LOADED","Blizzard_TimeManager")
+    flush()
+    if native then assert(v.clock==env.TimeManagerClockTicker and clock.cancelled) end
+    time="9:45 PM"
+    amount=1034544
+    ns.RefreshPanel()
+    assert(v.clock==v.clockFallback and v.clock.value==time and priorButton.mouse)
+    assert(v.money.value=="|cffffd100103|r |A:coin-gold:11:11|a  |cffd8d8e045|r |A:coin-silver:11:11|a  |cffe5a16c44|r |A:coin-copper:11:11|a")
+    assert(v.clockWidth==v.box.width*.32 and v.stats.height==24)
+    env.GameTimeFrame:SetSize(33,33)
+    env.GameTimeFrame:SetScale(1.25)
+    c.Tracking:SetParent(owner)
     fire("PLAYER_MONEY")
     enable.set(false)
     flush()
     assert(not v.root.visible and not violation)
+    assert(c.Tracking:GetParent()==owner and env.GameTimeFrame:GetWidth()==33)
+    assert(env.GameTimeFrame:GetScale()==1.25)
     for _,key in ipairs({"SetFocus","GetBindingKey","SetOverrideBinding","ClearOverrideBindings","EnableGamePadButton","hooksecurefunc"}) do
         assert(not pcall(function() return env[key]() end) and violation==key)
         violation=nil
@@ -356,8 +465,9 @@ local function simulate(saved, expected)
     assert(not pcall(function() map:SetFocus() end) and violation=="SetFocus")
     return env.MelotechMinimapDB
 end
-local db=simulate(nil,true)
+local db=simulate(nil,true,"container")
 db.mailAnimation=false
-simulate(db,false)
-simulate({enabled=true,width=0},true)
+simulate(db,false,"map")
+local migrated=simulate({enabled=true,width=0,red=98/2.55,green=181/2.55,blue=212/2.55},true)
+assert(migrated.red==147/255*100 and migrated.blue==206/255*100)
 print("Minimap lifecycle, geometry, readouts, Edit Mode, combat, recovery and input checks passed")

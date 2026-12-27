@@ -37,10 +37,17 @@ local function clockColor(category, layout)
             db[key] = fallback
         end
     end
-    channel("red",83)
-    channel("green",78)
-    channel("blue",64)
-
+    channel("red",147/255*100)
+    channel("green",187/255*100)
+    channel("blue",206/255*100)
+    -- Migrate the earlier cyan tint once. Preserve other picker choices.
+    if not db.clockTintVersion then
+        local function byte(value) return math.floor(value*2.55+.5) end
+        if byte(db.red)==98 and byte(db.green)==181 and byte(db.blue)==212 then
+            db.red,db.green,db.blue = 147/255*100,187/255*100,206/255*100
+        end
+        db.clockTintVersion = 1
+    end
     local function choose()
         if ColorPickerFrame:IsShown() then return end
         local r,g,b = db.red,db.green,db.blue
