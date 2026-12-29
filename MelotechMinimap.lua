@@ -30,7 +30,7 @@ local function control(category, key, label, default, low, high, formatter)
     end
 end
 
-local function clockColor(category, layout)
+local function clockColor(category, button)
     local function channel(key, fallback)
         local value = db[key]
         if type(value) ~= "number" or not (value >= 0 and value <= 100) then
@@ -64,8 +64,7 @@ local function clockColor(category, layout)
             cancelFunc=function() apply(r,g,b) end,
         })
     end
-    layout = layout or SettingsPanel:GetLayout(category)
-    layout:AddInitializer(CreateSettingsButtonInitializer("", "Clock Color", choose,
+    Settings.RegisterInitializer(category, button("", "Clock Color", choose,
         "Choose the color of the minimap clock.", false))
 end
 
@@ -76,29 +75,45 @@ loader:SetScript("OnEvent", function(self, _, loaded)
     self:UnregisterEvent("ADDON_LOADED")
     if type(MelotechMinimapDB) ~= "table" then MelotechMinimapDB = {} end
     db = MelotechMinimapDB
-    local category, layout = Settings.RegisterVerticalLayoutCategory("Melotech Minimap")
-    control(category, "enabled", "Enabled", true)
-    control(category, "width", "Panel Width", 280, 220, 600)
-    control(category, "size", "Font Size", 12, 9, 22)
-    control(category, "coordinateCorner", "Coordinate Corner", 2, 1, #ns.corners, function(value)
+    local root = Settings.RegisterVerticalLayoutCategory("Melotech Minimap")
+    local button = CreateSecureDelegate and CreateSecureDelegate(CreateSettingsButtonInitializer)
+        or CreateSettingsButtonInitializer
+    local function section(title)
+        local page = Settings.RegisterVerticalLayoutSubcategory(root, title)
+        local function open()
+            if InCombatLockdown() then return end
+            if C_SettingsUtil and C_SettingsUtil.OpenSettingsPanel and securecallfunction then
+                securecallfunction(C_SettingsUtil.OpenSettingsPanel, page:GetID())
+            else
+                Settings.OpenToCategory(page:GetID())
+            end
+        end
+        Settings.RegisterInitializer(root, button(title, OPEN or "Open", open, nil, false))
+        return page
+    end
+
+    control(root, "enabled", "Enabled", true)
+
+    local panel = section("Panel")
+    control(panel, "width", "Panel Width", 280, 220, 600)
+    control(panel, "transparency", "Background Transparency (%)", 8, 0, 100)
+    local vibes = {"Default","For the Horde","For the Alliance","Class Based"}
+    control(panel, "vibe", "Vibe", 1, 1, #vibes, function(value) return vibes[value] or "" end)
+
+    local font = section("Font")
+    control(font, "size", "Font Size", 12, 9, 22)
+    clockColor(font, button)
+
+    local map = section("Map")
+    control(map, "coordinateCorner", "Coordinate Corner", 2, 1, #ns.corners, function(value)
         return ns.corners[value] and ns.corners[value].label or ""
     end)
-    control(category, "transparency", "Background Transparency (%)", 8, 0, 100)
-    clockColor(category, layout)
 
+    local mail = section("Mail")
+    control(mail, "mailAnimation", "Mail Animation", true)
+    Settings.RegisterInitializer(mail, button("", "Preview Mail", ns.PreviewMail,
+        "Show on the enabled minimap for 6 seconds. Select again to stop.", false))
 
-    control(category, "mailAnimation", "Mail Animation", true)
-    local vibes = {"Default","For the Horde","For the Alliance","Class Based"}
-    control(category, "vibe", "Vibe", 1, 1, #vibes, function(value) return vibes[value] or "" end)
-    layout = layout or SettingsPanel:GetLayout(category)
-    local function preview(label, key, value)
-        layout:AddInitializer(CreateSettingsButtonInitializer("", label, function()
-            ns.Preview(key,value)
-        end, "Show on the enabled minimap for 6 seconds. Select again to stop.", false))
-    end
-    preview("Preview Day","sky",true)
-    preview("Preview Night","sky",false)
-    preview("Preview Mail","envelope",true)
-    Settings.RegisterAddOnCategory(category)
-    ns.InitializePanel(db, category)
+    Settings.RegisterAddOnCategory(root)
+    ns.InitializePanel(db, root)
 end)

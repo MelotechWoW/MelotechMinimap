@@ -210,8 +210,20 @@ local function simulate(saved, expected, location)
     env.C_AddOns={GetAddOnMetadata=function(n,k) assert(n==name and k=="Version") return "test" end}
     env.MinimalSliderWithSteppersMixin={Label={Right=1}}
     local category={GetID=function() return 42 end}
-    local layout={AddInitializer=function(_,row) settings[row.label]=row end}
-    env.CreateSettingsButtonInitializer=function(_,label,click) return {label=label,click=click} end
+    local pages,rows,destination={},{},nil
+    local function register(cat,row)
+        assert(not settings[row.label])
+        settings[row.label]=row
+        local key=cat==category and "root" or cat.title
+        rows[key]=(rows[key] and rows[key].."," or "")..row.label
+    end
+    env.OPEN="Open"
+    env.CreateSecureDelegate=native and function(fn) return fn end or false
+    env.CreateSettingsButtonInitializer=function(title,label,click)
+        return {label=title=="" and label or title,click=click}
+    end
+    env.C_SettingsUtil=native and {OpenSettingsPanel=function(id) destination=id end} or false
+    env.securecallfunction=function(fn,id) fn(id) end
     local picker=frame()
     env.ColorPickerFrame=picker
     picker:Hide()
@@ -221,15 +233,25 @@ local function simulate(saved, expected, location)
     function c.Tracking.Button:IsMenuOpen() return menu end
     env.Settings={
         VarType={Number="number",Boolean="boolean"},
-        RegisterVerticalLayoutCategory=function(title) assert(title=="Melotech Minimap") return category,layout end,
+        RegisterVerticalLayoutCategory=function(title) assert(title=="Melotech Minimap") return category end,
+        RegisterVerticalLayoutSubcategory=function(root,title)
+            assert(root==category)
+            local page={title=title,id=43+#pages,GetID=function(self) return self.id end}
+            table.insert(pages,page)
+            return page
+        end,
+        RegisterInitializer=register,
         RegisterProxySetting=function(cat,id,kind,label,default,get,set)
-            assert(cat==category and type(default)==kind)
-            settings[label]={get=get,set=set}
-            return settings[label]
+            assert(type(default)==kind)
+            return {label=label,get=get,set=set}
         end,
         CreateSliderOptions=function() return {SetLabelFormatter=function(self,_,fn) self.format=fn end} end,
-        CreateCheckbox=noop,CreateSlider=function(_,setting,options) setting.format=options.format end,RegisterAddOnCategory=noop,
-        OpenToCategory=function(id) assert(id==42) opened=true end,
+        CreateCheckbox=register,
+        CreateSlider=function(cat,setting,options) setting.format=options.format register(cat,setting) end,
+        RegisterAddOnCategory=function(root) assert(root==category) end,
+        OpenToCategory=function(id)
+            if id==42 then opened=true else assert(not native) destination=id end
+        end,
     }
     env.MelotechMinimapDB=saved
     for _,key in ipairs({"math","type","ipairs","pairs","error","pcall","tostring","unpack","select"}) do env[key]=_G[key] end
@@ -244,6 +266,20 @@ local function simulate(saved, expected, location)
     fire("ADDON_LOADED","Other")
     assert(not next(settings))
     fire("ADDON_LOADED",name)
+    assert(rows.root=="Enabled,Panel,Font,Map,Mail" and #pages==4)
+    assert(rows.Panel=="Panel Width,Background Transparency (%),Vibe")
+    assert(rows.Font=="Font Size,Clock Color" and rows.Map=="Coordinate Corner")
+    assert(rows.Mail=="Mail Animation,Preview Mail")
+    assert(not settings["Preview Day"] and not settings["Preview Night"])
+    for _,page in ipairs(pages) do
+        destination=nil
+        combat=true
+        settings[page.title].click()
+        assert(not destination)
+        combat=false
+        settings[page.title].click()
+        assert(destination==page.id)
+    end
     local animation=settings["Mail Animation"]
     assert(animation.get()==expectedAnimation)
     animation.set(true)
@@ -627,11 +663,17 @@ local function simulate(saved, expected, location)
         for _,strip in ipairs(v.banners) do assert(not strip.visible) end
     end
     settings["Font Size"].set(12)
-    settings["Preview Night"].click()
-    local night=previewTimer
-    fire("DIEL_CYCLE_CHANGED",true)
-    assert(tiles[c.DielFrame].left==32.5/64)
     settings["Preview Mail"].click()
+    local cancelled=previewTimer
+    settings["Preview Mail"].click()
+    assert(cancelled.cancelled and not v.mail.visible)
+    settings["Preview Mail"].click()
+    cancelled.run()
+    assert(v.mail.visible)
+    fire("DIEL_CYCLE_CHANGED",false)
+    assert(tiles[c.DielFrame].left==32.5/64)
+    fire("DIEL_CYCLE_CHANGED",true)
+    assert(tiles[c.DielFrame].left==.5/64 and v.mail.visible)
     local envelope=previewTimer
     fire("UPDATE_PENDING_MAIL")
     assert(v.mail.visible and not mail and v.mailPulse:IsPlaying() and v.mailGlow.visible)
@@ -641,12 +683,7 @@ local function simulate(saved, expected, location)
     assert(v.mail.visible and v.mailPulse:IsPlaying() and v.mailGlow.visible)
     v.mail.scripts.OnEnter(v.mail)
     assert(env.GameTooltip.value=="Mail preview")
-    settings["Preview Day"].click()
-    local day=previewTimer
-    night.run()
-    assert(night.cancelled and v.sky==true and v.mail.visible)
-    settings["Preview Day"].click()
-    assert(day.cancelled and v.sky==nil)
+    assert(v.mail.visible)
     envelope.run()
     assert(not v.mail.visible and not env.GameTooltip.visible and not v.mailPulse:IsPlaying())
     settings["Preview Mail"].click()
@@ -687,16 +724,15 @@ local function simulate(saved, expected, location)
     callbacks["EditMode.Exit"]()
     flush()
     assert(not m.visible and c.Selection.mouse)
-    settings["Preview Night"].click()
-    local stale=previewTimer
     settings["Preview Mail"].click()
+    local stale=previewTimer
     assert(v.mailPulse:IsPlaying())
     combat=true
     fire("PLAYER_REGEN_DISABLED")
     enable.set(false)
     stale.run()
     assert(not v.mailPulse:IsPlaying())
-    assert(stale.cancelled and v.sky==nil)
+    assert(stale.cancelled and not v.envelope)
     assert(v.root.visible and (not clock or clock.cancelled))
     assert(not callbacks["MenuProxy.OnShow"] and not callbacks["MenuProxy.OnHide"])
     combat=false

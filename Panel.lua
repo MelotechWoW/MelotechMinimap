@@ -54,39 +54,29 @@ local function menuHidden()
     end
 end
 
-local previews = {}
-local function clearPreview(key)
-    if previews[key] then
-        previews[key]:Cancel()
-        previews[key] = nil
-        view[key] = nil
-    end
+local mailPreview
+local function clearMailPreview()
+    if not mailPreview then return end
+    mailPreview:Cancel()
+    mailPreview = nil
+    view.envelope = nil
 end
 
-local function paintPreview(key)
-    if key == "sky" then ns.UpdateDaylight(view) else ns.Mail(view,true) end
-end
-
-function ns.Preview(key,value)
+function ns.PreviewMail()
     if not live() then return end
-    local toggleOff = view[key] == value
-    clearPreview(key)
-    if not toggleOff then
-        view[key] = value
+    if mailPreview then
+        clearMailPreview()
+    else
+        view.envelope = true
         local timer
         timer = C_Timer.NewTimer(6,function()
-            if previews[key] ~= timer then return end
-            previews[key], view[key] = nil,nil
-            if live() then paintPreview(key) end
+            if mailPreview ~= timer then return end
+            mailPreview, view.envelope = nil,nil
+            ns.UpdateMail()
         end)
-        previews[key] = timer
+        mailPreview = timer
     end
-    paintPreview(key)
-end
-
-local function clearPreviews()
-    clearPreview("sky")
-    clearPreview("envelope")
+    ns.UpdateMail()
 end
 
 local function clockTick()
@@ -99,7 +89,7 @@ end
 local function cancelUpdates()
     generation = generation+1
     queued = false
-    clearPreviews()
+    clearMailPreview()
     if balanceTimer then balanceTimer:Cancel() balanceTimer=nil end
     if minute then minute:Cancel() minute=nil end
     if view and view.listening then

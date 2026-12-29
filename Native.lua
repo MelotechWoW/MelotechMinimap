@@ -107,7 +107,6 @@ end
 function ns.UpdateDaylight(v, day)
     local dial = MinimapCluster.DielFrame
     if not dial or not frames[dial] or dial:GetParent()~=v.header then return end
-    if v.sky ~= nil then day = v.sky end
     if day == nil then day = C_DateAndTime.IsDayTime() end
     glyph(v.header,dial,day and 0 or 32,32,14)
 end

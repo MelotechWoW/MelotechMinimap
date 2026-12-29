@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.0
+
+Grouped Options into Panel, Font, Map and Mail. Enabled remains on the main page. Removed day and night previews while keeping the live indicator and six-second mail preview.
+
 ## 1.0.0
 
 Preserve newer minimap masks, coordinate anchors and label styles when refreshing or disabling. Release controls moved by other addons.

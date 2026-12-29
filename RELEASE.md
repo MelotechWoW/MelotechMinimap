@@ -1,9 +1,6 @@
-## 1.0.0
+## 1.1.0
 
-First release for WoW Forever. No other addons are required.
+- Find minimap settings under Panel, Font, Map and Mail. Enabled stays on the main page.
+- Preview Mail still runs for six seconds. The day/night icon now always follows game time, and its preview buttons have been removed.
 
-- Move the square minimap in Edit Mode and adjust its width, font size and transparency in Options > AddOns > Melotech Minimap.
-- Choose a header style with Vibe. Class Based follows the current character's class color.
-- Pick a corner for coordinates when WoW provides them. Customize the clock color and toggle the unread mail animation.
-
-Disable other minimap layout addons before use. Some third-party buttons may still follow a circle.
+Your existing settings carry over.
